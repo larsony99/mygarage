@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.constants.fuel import GRADES_FOR_FUEL_TYPE, PUMP_LABEL_FUEL_GRADES
+from app.constants.fuel import GRADES_FOR_FUEL_TYPE, PUMP_LABEL_FUEL_GRADES, normalize_fuel_type
 from app.schemas._money import MONEY_MAX, UNIT_PRICE_MAX
 
 LITERS_STEP = Decimal("0.001")
@@ -101,10 +101,14 @@ def blend_fuel_grade(components: Sequence[Part], fuel_type_used: str | None) -> 
 
     A `fuel_type_used` outside LABEL_GRADE_FUEL_TYPES (diesel, LPG, ...) gets
     no petrol grade, so a diesel fill with E10-labelled components stores NULL
-    and its `fuel_type_used` stays as sent (C02).
+    and its `fuel_type_used` stays as sent (C02). The stored type is compared
+    in canonical form, so a legacy `Gasoline` row counts as gasoline; a type
+    that names no known fuel gets no petrol grade either.
     """
-    if fuel_type_used is not None and fuel_type_used not in LABEL_GRADE_FUEL_TYPES:
-        return None
+    if fuel_type_used is not None and fuel_type_used.strip():
+        canonical = normalize_fuel_type(fuel_type_used)
+        if canonical is None or canonical.value not in LABEL_GRADE_FUEL_TYPES:
+            return None
     return shared_fuel_grade(components)
 
 

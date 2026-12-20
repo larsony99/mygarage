@@ -173,6 +173,18 @@ class TestGradeAndFuelType:
         assert blend_totals(self.PARTS, None, fuel_type).fuel_grade is None
         assert blend_fuel_grade(self.PARTS, fuel_type) is None
 
+    @pytest.mark.parametrize("fuel_type", ["Gasoline", " GASOLINE ", "E85", "Hybrid", "petrol"])
+    def test_legacy_spelling_of_a_petrol_type_keeps_the_grade(self, fuel_type: str) -> None:
+        # F8: rows from before the canonical fuel types can hold any case.
+        assert blend_fuel_grade(self.PARTS, fuel_type) == "E10"
+
+    @pytest.mark.parametrize("fuel_type", ["Diesel", "LPG", "no such fuel"])
+    def test_legacy_spelling_of_another_fuel_gets_none(self, fuel_type: str) -> None:
+        assert blend_fuel_grade(self.PARTS, fuel_type) is None
+
+    def test_blank_type_counts_as_unset(self) -> None:
+        assert blend_fuel_grade(self.PARTS, "  ") == "E10"
+
 
 class TestGrade:
     @pytest.mark.parametrize(
