@@ -25,6 +25,7 @@ from app.models import AddressBookEntry
 from app.models.fuel import FuelRecord
 from app.models.fuel_component import FuelRecordComponent
 from app.models.user import User
+from app.models.vehicle import Vehicle
 from app.schemas.fuel import (
     READING_AND_AMOUNT_FIELDS,
     FuelRecordComponentInput,
@@ -37,7 +38,14 @@ from app.schemas.fuel import (
 )
 from app.services.attachment_cleanup import purge_record_attachments, remove_attachment_files
 from app.services.attachment_counts import attachment_counts
-from app.services.fuel_blend import Part, blend_ethanol_pct, blend_totals
+from app.services.fuel_blend import (
+    Part,
+    TankFill,
+    blend_ethanol_pct,
+    blend_ethanol_pct_exact,
+    blend_totals,
+    tank_ethanol_pcts,
+)
 from app.services.vehicle_lock import lock_vehicle_after_users, lock_vehicle_for_write
 from app.utils.def_sync import (
     delete_def_for_fuel_record,
@@ -115,7 +123,83 @@ async def build_fuel_response(
         # A row built in this session and refreshed: load them here, async
         # never lazy-loads.
         await db.refresh(record, attribute_names=["components"])
-    return _fuel_response(record, l_per_100km, l_per_hr, station_name, counts.get(record.id, 0))
+    tank = await vehicle_tank_ethanol(db, record.vin)
+    return _fuel_response(
+        record, l_per_100km, l_per_hr, station_name, counts.get(record.id, 0), tank.get(record.id)
+    )
+
+
+async def vehicle_tank_fills(db: AsyncSession, vin: str) -> tuple[Decimal | None, list[TankFill]]:
+    """The vehicle's tank capacity and its liquid fills as the tank chain reads them (C09).
+
+    Column-level selects, so no ORM row in the session is reloaded or
+    lazy-loads. A liquid fill has litres, or is a missed fill-up that isn't a
+    kWh or propane record; charging and propane records never touch the tank.
+    """
+    capacity = (
+        await db.execute(select(Vehicle.fuel_tank_capacity_liters).where(Vehicle.vin == vin))
+    ).scalar_one_or_none()
+    rows = (
+        await db.execute(
+            select(
+                FuelRecord.id,
+                FuelRecord.date,
+                FuelRecord.filled_at,
+                FuelRecord.odometer_km,
+                FuelRecord.liters,
+                FuelRecord.kwh,
+                FuelRecord.propane_liters,
+                FuelRecord.is_full_tank,
+                FuelRecord.missed_fillup,
+                FuelRecord.tank_level_before_pct,
+            ).where(FuelRecord.vin == vin)
+        )
+    ).all()
+    comp_rows = (
+        await db.execute(
+            select(
+                FuelRecordComponent.fuel_record_id,
+                FuelRecordComponent.liters,
+                FuelRecordComponent.ethanol_pct,
+            )
+            .join(FuelRecord, FuelRecord.id == FuelRecordComponent.fuel_record_id)
+            .where(FuelRecord.vin == vin)
+        )
+    ).all()
+    parts: dict[int, list[Part]] = {}
+    for record_id, liters, ethanol_pct in comp_rows:
+        parts.setdefault(record_id, []).append(Part(liters=liters, ethanol_pct=ethanol_pct))
+    fills: list[TankFill] = []
+    for row in rows:
+        liquid = (row.liters is not None and row.liters > 0) or (
+            bool(row.missed_fillup) and row.kwh is None and row.propane_liters is None
+        )
+        if not liquid:
+            continue
+        fills.append(
+            TankFill(
+                id=row.id,
+                date=row.date,
+                liters=row.liters,
+                is_full_tank=bool(row.is_full_tank),
+                added_pct=blend_ethanol_pct_exact(parts.get(row.id, [])),
+                filled_at=row.filled_at,
+                odometer_km=row.odometer_km,
+                missed_fillup=bool(row.missed_fillup),
+                tank_level_before_pct=row.tank_level_before_pct,
+            )
+        )
+    return capacity, fills
+
+
+async def vehicle_tank_ethanol(db: AsyncSession, vin: str) -> dict[int, Decimal | None]:
+    """Tank ethanol % after each of the vehicle's liquid fills, by record id (C09/C10).
+
+    Computed on read from the entered component E%s, so editing or deleting
+    any earlier fill moves every later value on the next read (C17).
+    """
+    capacity, fills = await vehicle_tank_fills(db, vin)
+    return tank_ethanol_pcts(fills, capacity)
 
 
 def _fuel_response(
@@ -124,6 +208,7 @@ def _fuel_response(
     l_per_hr: Decimal | None,
     station_name: str | None,
     attachment_count: int,
+    tank_ethanol_pct: Decimal | None = None,
 ) -> FuelRecordResponse:
     """Assemble a response from an ORM row plus its derived fields."""
     record_dict = record.__dict__.copy()
@@ -136,6 +221,7 @@ def _fuel_response(
         FuelRecordComponentResponse.model_validate(c, from_attributes=True) for c in components
     ]
     record_dict["blend_ethanol_pct"] = blend_ethanol_pct(parts_of(components))
+    record_dict["tank_ethanol_pct"] = tank_ethanol_pct
     return FuelRecordResponse(**record_dict)
 
 
@@ -940,6 +1026,7 @@ class FuelRecordService:
 
             station_names = await resolve_station_names(self.db, list(records))
             counts = await attachment_counts(self.db, "fuel", [record.id for record in records])
+            tank = await vehicle_tank_ethanol(self.db, vin)
             responses = [
                 _fuel_response(
                     record,
@@ -947,6 +1034,7 @@ class FuelRecordService:
                     hours_economy_by_id.get(record.id),
                     station_names.get(record.id),
                     counts.get(record.id, 0),
+                    tank.get(record.id),
                 )
                 for record in records
             ]

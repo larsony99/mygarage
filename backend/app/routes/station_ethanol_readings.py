@@ -26,13 +26,12 @@ from app.schemas.station_ethanol import (
     StationEthanolReadingResponse,
 )
 from app.services.auth import require_auth
+from app.services.blend_plan import NOT_A_STATION, newest_reading
 from app.utils.gas_station import is_gas_station
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/address-book", tags=["Ethanol readings"])
-
-NOT_A_STATION = "Ethanol readings are only kept for gas stations"
 
 
 async def _station(db: AsyncSession, entry_id: int) -> AddressBookEntry:
@@ -43,20 +42,6 @@ async def _station(db: AsyncSession, entry_id: int) -> AddressBookEntry:
     if not is_gas_station(entry):
         raise HTTPException(status_code=422, detail=NOT_A_STATION)
     return entry
-
-
-async def newest_reading(
-    db: AsyncSession, entry_id: int, pump_label: str
-) -> StationEthanolReading | None:
-    """The newest reading for (station, pump label), by read_on then id, or None."""
-    result = await db.execute(
-        select(StationEthanolReading)
-        .where(StationEthanolReading.address_book_id == entry_id)
-        .where(StationEthanolReading.pump_label == pump_label)
-        .order_by(StationEthanolReading.read_on.desc(), StationEthanolReading.id.desc())
-        .limit(1)
-    )
-    return result.scalar_one_or_none()
 
 
 @router.get(

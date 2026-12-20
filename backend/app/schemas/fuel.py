@@ -24,7 +24,7 @@ from collections.abc import Sequence
 from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     AfterValidator,
@@ -1086,6 +1086,15 @@ class FuelRecordResponse(FuelRecordBase):
             "components or when any pump's percent is unknown"
         ),
     )
+    tank_ethanol_pct: Decimal | None = Field(
+        default=None,
+        description=(
+            "The tank's ethanol percent right after this fill-up, carried fill to fill "
+            "from the percents entered on each fill's pumps and recomputed on every read. "
+            "Null without a vehicle tank capacity, on a missed fill-up, a fill-up with no "
+            "ethanol percent entered, or a partial fill-up without a gauge reading"
+        ),
+    )
 
     model_config = {
         "from_attributes": True,
@@ -1152,6 +1161,124 @@ class FuelRecordListResponse(BaseModel):
             ]
         }
     }
+
+
+BLEND_LEVEL_TWICE = "Give the fuel already in the tank as a gauge percent or in litres, not both"
+
+
+class BlendPlanRequest(BaseModel):
+    """A fill-to-full blend question (C06). Litres and percents; the UI converts units.
+
+    Anything left out is defaulted: `cap_l` from the vehicle's tank capacity,
+    `current_pct` from the newest fill's tank ethanol %, and a pump's percent
+    from the station's newest reading for its label (needs `station_id`).
+    """
+
+    target_pct: Decimal = Field(
+        ..., description="Ethanol percent wanted in the full tank", ge=0, le=100, decimal_places=2
+    )
+    current_level_pct: Decimal | None = Field(
+        default=None,
+        description="Fuel gauge now, 0-100 % (or give current_l)",
+        ge=0,
+        le=100,
+        decimal_places=2,
+    )
+    current_l: Decimal | None = Field(
+        default=None,
+        description="Fuel in the tank now, in liters (or give current_level_pct)",
+        ge=0,
+        le=2000,
+        decimal_places=3,
+    )
+    current_pct: Decimal | None = Field(
+        default=None,
+        description="Ethanol percent of the fuel in the tank now; default the newest tank %",
+        ge=0,
+        le=100,
+        decimal_places=2,
+    )
+    cap_l: Decimal | None = Field(
+        default=None,
+        description="Tank capacity in liters; default the vehicle's",
+        gt=0,
+        le=2000,
+        decimal_places=3,
+    )
+    station_id: int | None = Field(
+        default=None, description="Address-book gas station whose readings fill in pump percents"
+    )
+    pump_a_label: str | None = Field(
+        default=None, description=f"Pump A's label, one of {ETHANOL_PUMP_LABELS}", max_length=10
+    )
+    pump_b_label: str | None = Field(
+        default=None, description=f"Pump B's label, one of {ETHANOL_PUMP_LABELS}", max_length=10
+    )
+    pump_a_pct: Decimal | None = Field(
+        default=None, description="Pump A's ethanol percent", ge=0, le=100, decimal_places=2
+    )
+    pump_b_pct: Decimal | None = Field(
+        default=None, description="Pump B's ethanol percent", ge=0, le=100, decimal_places=2
+    )
+
+    @field_validator("pump_a_label", "pump_b_label")
+    @classmethod
+    def _check_pump_label(cls, v: str | None) -> str | None:
+        return validate_pump_label(v)
+
+    @model_validator(mode="after")
+    def _one_current_level(self) -> BlendPlanRequest:
+        if self.current_level_pct is not None and self.current_l is not None:
+            raise ValueError(BLEND_LEVEL_TWICE)
+        return self
+
+
+BlendInputSource = Literal["request", "gauge", "vehicle", "tank_history", "station_reading"]
+
+
+class BlendPlanInputUsed(BaseModel):
+    """One input the plan used and where it came from."""
+
+    value: Decimal
+    source: BlendInputSource = Field(
+        description=(
+            "request = typed; gauge = current_level_pct x capacity; vehicle = its tank "
+            "capacity; tank_history = the newest fill's tank %; station_reading = the "
+            "station's newest reading for the pump's label"
+        )
+    )
+    fuel_record_id: int | None = Field(
+        default=None, description="The fill-up a tank_history value came from"
+    )
+    reading_id: int | None = Field(
+        default=None, description="The station reading a station_reading value came from"
+    )
+    read_on: date_type | None = Field(default=None, description="That reading's date")
+
+
+class BlendPlanInputsUsed(BaseModel):
+    """Every input of the plan, typed or defaulted."""
+
+    target_pct: BlendPlanInputUsed
+    cap_l: BlendPlanInputUsed
+    current_l: BlendPlanInputUsed
+    current_pct: BlendPlanInputUsed
+    pump_a_pct: BlendPlanInputUsed
+    pump_b_pct: BlendPlanInputUsed
+
+
+class BlendPlanResponse(BaseModel):
+    """How much of each pump fills the tank to full (C06, C07)."""
+
+    reachable: bool = Field(description="Whether the target can be hit within 0.01 points")
+    fill_l: Decimal = Field(description="Fuel that fills the tank, liters")
+    pump_a_l: Decimal = Field(description="From pump A, liters")
+    pump_b_l: Decimal = Field(description="From pump B, liters; pump_a_l + pump_b_l == fill_l")
+    result_pct: Decimal = Field(description="Tank ethanol percent those volumes give")
+    closest_pct: Decimal = Field(
+        description="Same as result_pct: the nearest the pumps get when not reachable"
+    )
+    inputs_used: BlendPlanInputsUsed
 
 
 class ObcSuggestionResponse(BaseModel):

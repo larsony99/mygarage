@@ -25,6 +25,8 @@ from app.database import get_db
 from app.models.drive_session import DriveSession
 from app.models.user import User
 from app.schemas.fuel import (
+    BlendPlanRequest,
+    BlendPlanResponse,
     FuelReceiptParseResponse,
     FuelRecordCreate,
     FuelRecordListResponse,
@@ -33,6 +35,7 @@ from app.schemas.fuel import (
     ObcSuggestionResponse,
 )
 from app.services.auth import get_vehicle_or_403, require_auth
+from app.services.blend_plan import plan_blend
 from app.services.file_upload_service import ATTACHMENT_UPLOAD_CONFIG, FileUploadService
 from app.services.fuel_service import FuelRecordService, build_fuel_response
 from app.services.read_budget import read_budget
@@ -164,6 +167,25 @@ async def parse_fuel_receipt(
         except HTTPException:
             attachable = False
     return FuelReceiptParseResponse.model_validate({**result, "attachable": attachable})
+
+
+@router.post("/blend-plan", response_model=BlendPlanResponse)
+async def blend_plan(
+    vin: str,
+    body: BlendPlanRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_auth),
+) -> BlendPlanResponse:
+    """How much of two pumps fills the tank to full at a target ethanol percent.
+
+    Writes nothing, so read access to the vehicle is enough (a read-share user
+    may plan). Left-out inputs default to the vehicle's tank capacity, the
+    newest fill's tank ethanol % and the station's newest pump readings; the
+    response echoes each one used. 422 names whatever is still missing.
+    """
+    vin = vin.upper().strip()
+    await get_vehicle_or_403(vin, current_user, db)  # tripwire: read-only
+    return await plan_blend(db, vin, body)
 
 
 @router.get("/obc-suggestion", response_model=ObcSuggestionResponse)

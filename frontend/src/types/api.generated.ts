@@ -5546,6 +5546,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vehicles/{vin}/fuel/blend-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Blend Plan
+         * @description How much of two pumps fills the tank to full at a target ethanol percent.
+         *
+         *     Writes nothing, so read access to the vehicle is enough (a read-share user
+         *     may plan). Left-out inputs default to the vehicle's tank capacity, the
+         *     newest fill's tank ethanol % and the station's newest pump readings; the
+         *     response echoes each one used. 422 names whatever is still missing.
+         */
+        post: operations["blend_plan_api_vehicles__vin__fuel_blend_plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vehicles/{vin}/fuel/obc-suggestion": {
         parameters: {
             query?: never;
@@ -9365,6 +9390,144 @@ export interface components {
              */
             rows_skipped: number;
         };
+        /**
+         * BlendPlanInputUsed
+         * @description One input the plan used and where it came from.
+         */
+        BlendPlanInputUsed: {
+            /**
+             * Fuel Record Id
+             * @description The fill-up a tank_history value came from
+             */
+            fuel_record_id?: number | null;
+            /**
+             * Read On
+             * @description That reading's date
+             */
+            read_on?: string | null;
+            /**
+             * Reading Id
+             * @description The station reading a station_reading value came from
+             */
+            reading_id?: number | null;
+            /**
+             * Source
+             * @description request = typed; gauge = current_level_pct x capacity; vehicle = its tank capacity; tank_history = the newest fill's tank %; station_reading = the station's newest reading for the pump's label
+             * @enum {string}
+             */
+            source: "request" | "gauge" | "vehicle" | "tank_history" | "station_reading";
+            /** Value */
+            value: string;
+        };
+        /**
+         * BlendPlanInputsUsed
+         * @description Every input of the plan, typed or defaulted.
+         */
+        BlendPlanInputsUsed: {
+            cap_l: components["schemas"]["BlendPlanInputUsed"];
+            current_l: components["schemas"]["BlendPlanInputUsed"];
+            current_pct: components["schemas"]["BlendPlanInputUsed"];
+            pump_a_pct: components["schemas"]["BlendPlanInputUsed"];
+            pump_b_pct: components["schemas"]["BlendPlanInputUsed"];
+            target_pct: components["schemas"]["BlendPlanInputUsed"];
+        };
+        /**
+         * BlendPlanRequest
+         * @description A fill-to-full blend question (C06). Litres and percents; the UI converts units.
+         *
+         *     Anything left out is defaulted: `cap_l` from the vehicle's tank capacity,
+         *     `current_pct` from the newest fill's tank ethanol %, and a pump's percent
+         *     from the station's newest reading for its label (needs `station_id`).
+         */
+        BlendPlanRequest: {
+            /**
+             * Cap L
+             * @description Tank capacity in liters; default the vehicle's
+             */
+            cap_l?: number | string | null;
+            /**
+             * Current L
+             * @description Fuel in the tank now, in liters (or give current_level_pct)
+             */
+            current_l?: number | string | null;
+            /**
+             * Current Level Pct
+             * @description Fuel gauge now, 0-100 % (or give current_l)
+             */
+            current_level_pct?: number | string | null;
+            /**
+             * Current Pct
+             * @description Ethanol percent of the fuel in the tank now; default the newest tank %
+             */
+            current_pct?: number | string | null;
+            /**
+             * Pump A Label
+             * @description Pump A's label, one of ('E0', 'E5', 'E10', 'E15', 'E85', 'OTHER')
+             */
+            pump_a_label?: string | null;
+            /**
+             * Pump A Pct
+             * @description Pump A's ethanol percent
+             */
+            pump_a_pct?: number | string | null;
+            /**
+             * Pump B Label
+             * @description Pump B's label, one of ('E0', 'E5', 'E10', 'E15', 'E85', 'OTHER')
+             */
+            pump_b_label?: string | null;
+            /**
+             * Pump B Pct
+             * @description Pump B's ethanol percent
+             */
+            pump_b_pct?: number | string | null;
+            /**
+             * Station Id
+             * @description Address-book gas station whose readings fill in pump percents
+             */
+            station_id?: number | null;
+            /**
+             * Target Pct
+             * @description Ethanol percent wanted in the full tank
+             */
+            target_pct: number | string;
+        };
+        /**
+         * BlendPlanResponse
+         * @description How much of each pump fills the tank to full (C06, C07).
+         */
+        BlendPlanResponse: {
+            /**
+             * Closest Pct
+             * @description Same as result_pct: the nearest the pumps get when not reachable
+             */
+            closest_pct: string;
+            /**
+             * Fill L
+             * @description Fuel that fills the tank, liters
+             */
+            fill_l: string;
+            inputs_used: components["schemas"]["BlendPlanInputsUsed"];
+            /**
+             * Pump A L
+             * @description From pump A, liters
+             */
+            pump_a_l: string;
+            /**
+             * Pump B L
+             * @description From pump B, liters; pump_a_l + pump_b_l == fill_l
+             */
+            pump_b_l: string;
+            /**
+             * Reachable
+             * @description Whether the target can be hit within 0.01 points
+             */
+            reachable: boolean;
+            /**
+             * Result Pct
+             * @description Tank ethanol percent those volumes give
+             */
+            result_pct: string;
+        };
         /** Body_import_def_csv_api_import_vehicles__vin__def_csv_post */
         Body_import_def_csv_api_import_vehicles__vin__def_csv_post: {
             /** File */
@@ -12577,6 +12740,11 @@ export interface components {
              * @description Freetext station name (one-time visit, no address-book entry created)
              */
             station_name_freetext?: string | null;
+            /**
+             * Tank Ethanol Pct
+             * @description The tank's ethanol percent right after this fill-up, carried fill to fill from the percents entered on each fill's pumps and recomputed on every read. Null without a vehicle tank capacity, on a missed fill-up, a fill-up with no ethanol percent entered, or a partial fill-up without a gauge reading
+             */
+            tank_ethanol_pct?: string | null;
             /**
              * Tank Level Before Pct
              * @description Fuel gauge before filling, 0-100 %; only a partial fill-up needs it
@@ -32209,6 +32377,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FuelRecordResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    blend_plan_api_vehicles__vin__fuel_blend_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlendPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlendPlanResponse"];
                 };
             };
             /** @description Validation error, or a request the server refused */

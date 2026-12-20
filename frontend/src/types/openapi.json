@@ -1880,6 +1880,316 @@
         "title": "BackfillResultResponse",
         "type": "object"
       },
+      "BlendPlanInputUsed": {
+        "description": "One input the plan used and where it came from.",
+        "properties": {
+          "fuel_record_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fill-up a tank_history value came from",
+            "title": "Fuel Record Id"
+          },
+          "read_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "That reading's date",
+            "title": "Read On"
+          },
+          "reading_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The station reading a station_reading value came from",
+            "title": "Reading Id"
+          },
+          "source": {
+            "description": "request = typed; gauge = current_level_pct x capacity; vehicle = its tank capacity; tank_history = the newest fill's tank %; station_reading = the station's newest reading for the pump's label",
+            "enum": [
+              "request",
+              "gauge",
+              "vehicle",
+              "tank_history",
+              "station_reading"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "source"
+        ],
+        "title": "BlendPlanInputUsed",
+        "type": "object"
+      },
+      "BlendPlanInputsUsed": {
+        "description": "Every input of the plan, typed or defaulted.",
+        "properties": {
+          "cap_l": {
+            "$ref": "#/components/schemas/BlendPlanInputUsed"
+          },
+          "current_l": {
+            "$ref": "#/components/schemas/BlendPlanInputUsed"
+          },
+          "current_pct": {
+            "$ref": "#/components/schemas/BlendPlanInputUsed"
+          },
+          "pump_a_pct": {
+            "$ref": "#/components/schemas/BlendPlanInputUsed"
+          },
+          "pump_b_pct": {
+            "$ref": "#/components/schemas/BlendPlanInputUsed"
+          },
+          "target_pct": {
+            "$ref": "#/components/schemas/BlendPlanInputUsed"
+          }
+        },
+        "required": [
+          "target_pct",
+          "cap_l",
+          "current_l",
+          "current_pct",
+          "pump_a_pct",
+          "pump_b_pct"
+        ],
+        "title": "BlendPlanInputsUsed",
+        "type": "object"
+      },
+      "BlendPlanRequest": {
+        "description": "A fill-to-full blend question (C06). Litres and percents; the UI converts units.\n\nAnything left out is defaulted: `cap_l` from the vehicle's tank capacity,\n`current_pct` from the newest fill's tank ethanol %, and a pump's percent\nfrom the station's newest reading for its label (needs `station_id`).",
+        "properties": {
+          "cap_l": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tank capacity in liters; default the vehicle's",
+            "title": "Cap L"
+          },
+          "current_l": {
+            "anyOf": [
+              {
+                "maximum": 2000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel in the tank now, in liters (or give current_level_pct)",
+            "title": "Current L"
+          },
+          "current_level_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel gauge now, 0-100 % (or give current_l)",
+            "title": "Current Level Pct"
+          },
+          "current_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ethanol percent of the fuel in the tank now; default the newest tank %",
+            "title": "Current Pct"
+          },
+          "pump_a_label": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pump A's label, one of ('E0', 'E5', 'E10', 'E15', 'E85', 'OTHER')",
+            "title": "Pump A Label"
+          },
+          "pump_a_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pump A's ethanol percent",
+            "title": "Pump A Pct"
+          },
+          "pump_b_label": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pump B's label, one of ('E0', 'E5', 'E10', 'E15', 'E85', 'OTHER')",
+            "title": "Pump B Label"
+          },
+          "pump_b_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pump B's ethanol percent",
+            "title": "Pump B Pct"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Address-book gas station whose readings fill in pump percents",
+            "title": "Station Id"
+          },
+          "target_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Ethanol percent wanted in the full tank",
+            "title": "Target Pct"
+          }
+        },
+        "required": [
+          "target_pct"
+        ],
+        "title": "BlendPlanRequest",
+        "type": "object"
+      },
+      "BlendPlanResponse": {
+        "description": "How much of each pump fills the tank to full (C06, C07).",
+        "properties": {
+          "closest_pct": {
+            "description": "Same as result_pct: the nearest the pumps get when not reachable",
+            "title": "Closest Pct",
+            "type": "string"
+          },
+          "fill_l": {
+            "description": "Fuel that fills the tank, liters",
+            "title": "Fill L",
+            "type": "string"
+          },
+          "inputs_used": {
+            "$ref": "#/components/schemas/BlendPlanInputsUsed"
+          },
+          "pump_a_l": {
+            "description": "From pump A, liters",
+            "title": "Pump A L",
+            "type": "string"
+          },
+          "pump_b_l": {
+            "description": "From pump B, liters; pump_a_l + pump_b_l == fill_l",
+            "title": "Pump B L",
+            "type": "string"
+          },
+          "reachable": {
+            "description": "Whether the target can be hit within 0.01 points",
+            "title": "Reachable",
+            "type": "boolean"
+          },
+          "result_pct": {
+            "description": "Tank ethanol percent those volumes give",
+            "title": "Result Pct",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reachable",
+          "fill_l",
+          "pump_a_l",
+          "pump_b_l",
+          "result_pct",
+          "closest_pct",
+          "inputs_used"
+        ],
+        "title": "BlendPlanResponse",
+        "type": "object"
+      },
       "Body_import_def_csv_api_import_vehicles__vin__def_csv_post": {
         "properties": {
           "file": {
@@ -10096,6 +10406,18 @@
             ],
             "description": "Freetext station name (one-time visit, no address-book entry created)",
             "title": "Station Name Freetext"
+          },
+          "tank_ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tank's ethanol percent right after this fill-up, carried fill to fill from the percents entered on each fill's pumps and recomputed on every read. Null without a vehicle tank capacity, on a missed fill-up, a fill-up with no ethanol percent entered, or a partial fill-up without a gauge reading",
+            "title": "Tank Ethanol Pct"
           },
           "tank_level_before_pct": {
             "anyOf": [
@@ -52242,6 +52564,71 @@
           }
         },
         "summary": "Create Fuel Record",
+        "tags": [
+          "Fuel Records"
+        ]
+      }
+    },
+    "/api/vehicles/{vin}/fuel/blend-plan": {
+      "post": {
+        "description": "How much of two pumps fills the tank to full at a target ethanol percent.\n\nWrites nothing, so read access to the vehicle is enough (a read-share user\nmay plan). Left-out inputs default to the vehicle's tank capacity, the\nnewest fill's tank ethanol % and the station's newest pump readings; the\nresponse echoes each one used. 422 names whatever is still missing.",
+        "operationId": "blend_plan_api_vehicles__vin__fuel_blend_plan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vin",
+            "required": true,
+            "schema": {
+              "title": "Vin",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlendPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlendPlanResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Blend Plan",
         "tags": [
           "Fuel Records"
         ]

@@ -1,19 +1,24 @@
-"""Blended fill-ups: fuel_record_components on create, edit and read (C01-C04, C14, C17, C20, C22, C24).
+"""Blended fill-ups: fuel_record_components on create, edit and read, tank ethanol %
+and the blend calculator (C01-C04, C06, C07, C09, C10, C12, C14, C17, C20-C22, C24).
 
 The parent fuel_records row keeps the fill-up totals, computed by the service
 from the components (C02), so every economy reader stays unchanged (C14).
 """
 
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 
 import pytest
+import pytest_asyncio
 from httpx import AsyncClient, Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.fuel import ETHANOL_PUMP_LABELS
+from app.models import AddressBookEntry
+from app.models.fuel import FuelRecord
 from app.models.fuel_component import FuelRecordComponent
 from app.models.vehicle import Vehicle
 from app.schemas._money import MONEY_MAX
@@ -289,6 +294,7 @@ EXPECTED_SINGLE_FUEL: dict[str, Any] = {
     "tank_level_before_pct": None,
     "components": [],
     "blend_ethanol_pct": None,
+    "tank_ethanol_pct": None,
 }
 
 
@@ -728,3 +734,425 @@ class TestTankCapacity:
         assert _d(r.json()["tank_level_before_pct"]) == Decimal("25.50")
         r = await _create(client, auth_headers, vin, liters="20.000", tank_level_before_pct="101")
         assert r.status_code == 422, r.text
+
+
+def _pump(liters: str, pct: str, label: str = "E10", source: str = "label") -> dict[str, str]:
+    """An unpriced component with an entered E%."""
+    return {"liters": liters, "pump_label": label, "ethanol_pct": pct, "ethanol_source": source}
+
+
+async def _set_capacity(
+    client: AsyncClient, headers: dict[str, str], vin: str, liters: str | None
+) -> None:
+    r = await client.put(
+        f"/api/vehicles/{vin}", headers=headers, json={"fuel_tank_capacity_liters": liters}
+    )
+    assert r.status_code == 200, r.text
+
+
+class TestTankEthanol:
+    """tank_ethanol_pct on get and list (C09, C10, C17, C04 read key)."""
+
+    async def _two_fills(
+        self, client: AsyncClient, headers: dict[str, str], vin: str
+    ) -> tuple[int, int]:
+        # 60 L at 10 % into a 60 L tank, then 30 L of a 50 % blend (20 L at 70 +
+        # 10 L at 10): (30 x 10 + 30 x 50) / 60 = 30.
+        r1 = await _create(
+            client,
+            headers,
+            vin,
+            date="2026-06-01",
+            odometer_km=10000,
+            components=[_pump("60", "10")],
+        )
+        assert r1.status_code == 201, r1.text
+        r2 = await _create(
+            client,
+            headers,
+            vin,
+            date="2026-06-05",
+            odometer_km=10400,
+            components=[_pump("20", "70", "E85", "tester"), _pump("10", "10")],
+        )
+        assert r2.status_code == 201, r2.text
+        return r1.json()["id"], r2.json()["id"]
+
+    async def test_get_list_create_and_edit_carry_it(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        first, second = await self._two_fills(client, auth_headers, vin)
+        got = await client.get(_url(vin, second), headers=auth_headers)
+        assert _d(got.json()["tank_ethanol_pct"]) == Decimal("30.00")
+        assert _d(got.json()["blend_ethanol_pct"]) == Decimal("50.00")
+        listed = (await client.get(_url(vin), headers=auth_headers)).json()["records"]
+        by_id = {row["id"]: _d(row["tank_ethanol_pct"]) for row in listed}
+        assert by_id == {first: Decimal("10.00"), second: Decimal("30.00")}
+        # The edit response carries it too: a partial top-up, gauge 50 %, 10 L at 85:
+        # (30 x 30 + 10 x 85) / 40 = 43.75.
+        r = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-08",
+            odometer_km=10500,
+            is_full_tank=False,
+            tank_level_before_pct="50",
+            components=[_pump("10", "85", "E85", "tester")],
+        )
+        assert r.status_code == 201, r.text
+        assert _d(r.json()["tank_ethanol_pct"]) == Decimal("43.75")
+
+    async def test_editing_an_earlier_fill_moves_a_later_one(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        """C17: the owner's sensor says fill 1 was really 20 %, he edits it; fill 2 moves."""
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        first, second = await self._two_fills(client, auth_headers, vin)
+        r = await client.put(
+            _url(vin, first), headers=auth_headers, json={"components": [_pump("60", "20")]}
+        )
+        assert r.status_code == 200, r.text
+        assert _d(r.json()["tank_ethanol_pct"]) == Decimal("20.00")
+        got = await client.get(_url(vin, second), headers=auth_headers)
+        # (30 x 20 + 30 x 50) / 60 = 35
+        assert _d(got.json()["tank_ethanol_pct"]) == Decimal("35.00")
+        # Deleting fill 1 restarts the chain at fill 2's own 50 %.
+        assert (await client.delete(_url(vin, first), headers=auth_headers)).status_code == 204
+        got = await client.get(_url(vin, second), headers=auth_headers)
+        assert _d(got.json()["tank_ethanol_pct"]) == Decimal("50.00")
+
+    async def test_no_capacity_is_null(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        _, second = await self._two_fills(client, auth_headers, vin)
+        got = await client.get(_url(vin, second), headers=auth_headers)
+        assert got.json()["tank_ethanol_pct"] is None
+        assert _d(got.json()["blend_ethanol_pct"]) == Decimal("50.00")
+
+    async def test_fill_without_entered_pct_is_null_and_the_next_restarts(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        await _create(client, auth_headers, vin, date="2026-06-01", components=[_pump("60", "10")])
+        plain = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-03",
+            odometer_km=10300,
+            liters="30.000",
+            cost="30.00",
+        )
+        assert plain.status_code == 201, plain.text
+        assert plain.json()["tank_ethanol_pct"] is None
+        missed = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-04",
+            odometer_km=10600,
+            liters="20.000",
+            cost="20.00",
+            missed_fillup=True,
+        )
+        assert missed.status_code == 201, missed.text
+        assert missed.json()["tank_ethanol_pct"] is None
+        nxt = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-06",
+            odometer_km=10900,
+            components=[_pump("30", "70", "E85", "assumed")],
+        )
+        assert nxt.status_code == 201, nxt.text
+        assert _d(nxt.json()["tank_ethanol_pct"]) == Decimal("70.00")
+
+
+@pytest_asyncio.fixture
+async def gas_station(db_session: AsyncSession) -> AsyncIterator[Callable[..., Awaitable[int]]]:
+    """Make an address-book entry (a gas station unless told otherwise); dropped afterwards."""
+    ids: list[int] = []
+
+    async def _make(category: str = "Gas Station") -> int:
+        entry = AddressBookEntry(
+            business_name=f"Pump {uuid.uuid4().hex[:8]}", category=category, source="manual"
+        )
+        db_session.add(entry)
+        await db_session.commit()
+        ids.append(entry.id)
+        return entry.id
+
+    yield _make
+    await db_session.rollback()
+    await db_session.execute(delete(AddressBookEntry).where(AddressBookEntry.id.in_(ids)))
+    await db_session.commit()
+
+
+async def _reading(
+    client: AsyncClient, headers: dict[str, str], station: int, label: str, pct: str, read_on: str
+) -> int:
+    r = await client.post(
+        f"/api/address-book/{station}/ethanol-readings",
+        headers=headers,
+        json={"pump_label": label, "read_on": read_on, "ethanol_pct": pct, "source": "tester"},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _plan_url(vin: str) -> str:
+    return f"/api/vehicles/{vin}/fuel/blend-plan"
+
+
+#: Everything typed: 60 L tank, 30 L at 10 %, pumps 85 / 10, target 40.
+#: A = (60 x 40 - 30 x 10 - 30 x 10) / 75 = 24, B = 6.
+TYPED_PLAN: dict[str, str] = {
+    "target_pct": "40",
+    "cap_l": "60",
+    "current_l": "30",
+    "current_pct": "10",
+    "pump_a_pct": "85",
+    "pump_b_pct": "10",
+}
+
+
+class TestBlendPlan:
+    """POST /api/vehicles/{vin}/fuel/blend-plan (C06, C07, C12, C21, C22)."""
+
+    async def test_typed_inputs(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        r = await client.post(_plan_url(own_vehicle.vin), headers=auth_headers, json=TYPED_PLAN)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["reachable"] is True
+        assert (_d(body["fill_l"]), _d(body["pump_a_l"]), _d(body["pump_b_l"])) == (
+            Decimal("30.000"),
+            Decimal("24.000"),
+            Decimal("6.000"),
+        )
+        assert _d(body["result_pct"]) == Decimal("40.00")
+        assert {k: v["source"] for k, v in body["inputs_used"].items()} == {
+            "target_pct": "request",
+            "cap_l": "request",
+            "current_l": "request",
+            "current_pct": "request",
+            "pump_a_pct": "request",
+            "pump_b_pct": "request",
+        }
+
+    async def test_defaults_from_vehicle_tank_and_station(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        gas_station: Callable[..., Awaitable[int]],
+    ) -> None:
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        fill = await _create(client, auth_headers, vin, components=[_pump("60", "10")])
+        assert fill.status_code == 201, fill.text
+        station = await gas_station()
+        await _reading(client, auth_headers, station, "E85", "80", "2026-05-01")
+        newest_e85 = await _reading(client, auth_headers, station, "E85", "70", "2026-06-01")
+        e10 = await _reading(client, auth_headers, station, "E10", "10", "2026-04-01")
+        r = await client.post(
+            _plan_url(vin),
+            headers=auth_headers,
+            json={
+                "target_pct": "35",
+                "current_level_pct": "50",
+                "station_id": station,
+                "pump_a_label": "e85",
+                "pump_b_label": "E10",
+            },
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # cap 60, 30 L at the tank's 10 %, pumps 70 / 10:
+        # A = (2100 - 300 - 300) / 60 = 25, B = 5.
+        assert (_d(body["pump_a_l"]), _d(body["pump_b_l"])) == (Decimal("25.000"), Decimal("5.000"))
+        assert body["reachable"] is True
+        used = body["inputs_used"]
+        assert used["cap_l"]["source"] == "vehicle" and _d(used["cap_l"]["value"]) == 60
+        assert used["current_l"]["source"] == "gauge"
+        assert _d(used["current_l"]["value"]) == Decimal("30.000")
+        assert used["current_pct"]["source"] == "tank_history"
+        assert used["current_pct"]["fuel_record_id"] == fill.json()["id"]
+        assert _d(used["current_pct"]["value"]) == Decimal("10.00")
+        assert used["pump_a_pct"] == {
+            "value": "70.00",
+            "source": "station_reading",
+            "fuel_record_id": None,
+            "reading_id": newest_e85,
+            "read_on": "2026-06-01",
+        }
+        assert used["pump_b_pct"]["reading_id"] == e10
+        # A typed pump % wins over the reading.
+        r = await client.post(
+            _plan_url(vin),
+            headers=auth_headers,
+            json={
+                "target_pct": "35",
+                "current_level_pct": "50",
+                "station_id": station,
+                "pump_a_label": "E85",
+                "pump_a_pct": "85",
+                "pump_b_label": "E10",
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["inputs_used"]["pump_a_pct"]["source"] == "request"
+
+    async def test_unreachable_target_fills_with_the_closer_pump(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        r = await client.post(
+            _plan_url(own_vehicle.vin),
+            headers=auth_headers,
+            json={**TYPED_PLAN, "current_l": "0", "current_pct": "0", "target_pct": "90"},
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["reachable"] is False
+        assert (_d(body["pump_a_l"]), _d(body["pump_b_l"])) == (Decimal("60.000"), Decimal("0.000"))
+        assert _d(body["closest_pct"]) == Decimal("85.00") == _d(body["result_pct"])
+
+    async def test_writes_nothing(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        db_session: AsyncSession,
+    ) -> None:
+        r = await client.post(_plan_url(own_vehicle.vin), headers=auth_headers, json=TYPED_PLAN)
+        assert r.status_code == 200, r.text
+        count = await db_session.execute(
+            select(func.count()).select_from(FuelRecord).where(FuelRecord.vin == own_vehicle.vin)
+        )
+        assert count.scalar_one() == 0
+
+    @pytest.mark.parametrize(
+        ("label", "change", "named"),
+        [
+            ("no capacity anywhere", {"cap_l": None}, "cap_l"),
+            ("no current level", {"current_l": None}, "current_level_pct or current_l"),
+            ("no tank % and no history", {"current_pct": None}, "current_pct"),
+            ("no pump A %", {"pump_a_pct": None}, "pump_a_pct"),
+            ("no pump B %", {"pump_b_pct": None}, "pump_b_pct"),
+        ],
+    )
+    async def test_missing_input_is_named(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        label: str,
+        change: dict[str, None],
+        named: str,
+    ) -> None:
+        body = {k: v for k, v in {**TYPED_PLAN, **change}.items() if v is not None}
+        r = await client.post(_plan_url(own_vehicle.vin), headers=auth_headers, json=body)
+        assert r.status_code == 422, f"{label}: {r.text}"
+        assert named in r.json()["detail"], f"{label}: {r.text}"
+
+    async def test_null_tank_history_is_missing_current_pct(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        # The newest fill has no entered E%, so its tank % is null (C10).
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        r = await _create(client, auth_headers, vin, liters="40.000", cost="40.00")
+        assert r.status_code == 201, r.text
+        body = {k: v for k, v in TYPED_PLAN.items() if k != "current_pct"}
+        r = await client.post(_plan_url(vin), headers=auth_headers, json=body)
+        assert r.status_code == 422, r.text
+        assert "current_pct" in r.json()["detail"]
+
+    async def test_station_without_a_reading_for_the_label_is_missing(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        gas_station: Callable[..., Awaitable[int]],
+    ) -> None:
+        station = await gas_station()
+        await _reading(client, auth_headers, station, "E85", "70", "2026-06-01")
+        body = {k: v for k, v in TYPED_PLAN.items() if k not in {"pump_a_pct", "pump_b_pct"}}
+        r = await client.post(
+            _plan_url(own_vehicle.vin),
+            headers=auth_headers,
+            json={**body, "station_id": station, "pump_a_label": "E85", "pump_b_label": "E15"},
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == "Missing: pump_b_pct"
+
+    @pytest.mark.parametrize(
+        ("label", "change"),
+        [
+            ("target over 100", {"target_pct": "100.01"}),
+            ("target below 0", {"target_pct": "-1"}),
+            ("pump % over 100", {"pump_a_pct": "101"}),
+            ("current % below 0", {"current_pct": "-0.5"}),
+            ("gauge over 100", {"current_l": None, "current_level_pct": "101"}),
+            ("capacity 0", {"cap_l": "0"}),
+            ("capacity negative", {"cap_l": "-60"}),
+            ("current over capacity", {"current_l": "60.001"}),
+            ("level and litres both", {"current_level_pct": "50"}),
+            ("unknown pump label", {"pump_a_label": "E50"}),
+        ],
+    )
+    async def test_bad_input_is_422(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        label: str,
+        change: dict[str, str | None],
+    ) -> None:
+        body = {k: v for k, v in {**TYPED_PLAN, **change}.items() if v is not None}
+        r = await client.post(_plan_url(own_vehicle.vin), headers=auth_headers, json=body)
+        assert r.status_code == 422, f"{label}: {r.status_code} {r.text}"
+
+    async def test_station_errors(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        gas_station: Callable[..., Awaitable[int]],
+    ) -> None:
+        vin = own_vehicle.vin  # read before a 422 rolls the session back
+        not_station = await gas_station(category="Mechanic")
+        r = await client.post(
+            _plan_url(vin),
+            headers=auth_headers,
+            json={**TYPED_PLAN, "station_id": not_station},
+        )
+        assert r.status_code == 422, r.text
+        r = await client.post(
+            _plan_url(vin),
+            headers=auth_headers,
+            json={**TYPED_PLAN, "station_id": 987654321},
+        )
+        assert r.status_code == 404, r.text
+
+    async def test_read_share_may_plan(
+        self,
+        client: AsyncClient,
+        owned_vehicle: Vehicle,
+        reader_headers: dict[str, str],
+        unrelated_headers: dict[str, str],
+    ) -> None:
+        """C22: no write, so read access is enough; a stranger is refused."""
+        url = _plan_url(owned_vehicle.vin)
+        r = await client.post(url, headers=reader_headers, json=TYPED_PLAN)
+        assert r.status_code == 200, r.text
+        r = await client.post(url, headers=unrelated_headers, json=TYPED_PLAN)
+        assert r.status_code in (403, 404), r.text
