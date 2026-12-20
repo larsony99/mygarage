@@ -37,6 +37,7 @@ from app.routes.service_visits import router as service_visits_router
 from app.routes.settings import router as settings_router
 from app.routes.spot_rental import router as spot_rental_router
 from app.routes.spot_rental_billing import router as spot_rental_billing_router
+from app.routes.station_ethanol_readings import router as station_ethanol_readings_router
 from app.routes.supplies import router as supplies_router
 from app.routes.supplies import vehicle_supplies_router
 from app.routes.tax import router as tax_router
@@ -74,6 +75,7 @@ __all__ = [
     "recalls_router",
     "fuel_prices_router",
     "address_book_fuel_prices_router",
+    "station_ethanol_readings_router",
     "settings_router",
     "backup_router",
     "attachments_router",

@@ -504,6 +504,7 @@ from app.routes import (
     settings_router,
     spot_rental_billing_router,
     spot_rental_router,
+    station_ethanol_readings_router,
     supplies_router,
     tax_router,
     tires_router,
@@ -561,6 +562,7 @@ app.include_router(toll_transactions_router)
 app.include_router(recalls_router)
 app.include_router(fuel_prices_router)
 app.include_router(address_book_fuel_prices_router)
+app.include_router(station_ethanol_readings_router)
 app.include_router(settings_router)
 app.include_router(backup_router)
 app.include_router(attachments_router)

@@ -56,6 +56,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/address-book/{entry_id}/ethanol-readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ethanol Readings
+         * @description A station's readings, newest first (read_on, then id); `?pump_label=` filters.
+         */
+        get: operations["list_ethanol_readings_api_address_book__entry_id__ethanol_readings_get"];
+        put?: never;
+        /**
+         * Create Ethanol Reading
+         * @description Log what one of the station's pumps gave.
+         */
+        post: operations["create_ethanol_reading_api_address_book__entry_id__ethanol_readings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/address-book/{entry_id}/ethanol-readings/{reading_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Ethanol Reading
+         * @description Delete a reading; 404 when it isn't this station's.
+         */
+        delete: operations["delete_ethanol_reading_api_address_book__entry_id__ethanol_readings__reading_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/address-book/{entry_id}/fuel-prices": {
         parameters: {
             query?: never;
@@ -18241,6 +18285,94 @@ export interface components {
             weekly_rate?: number | string | null;
         };
         /**
+         * StationEthanolReadingCreate
+         * @description A new reading: what one pump at the station gave on a day.
+         */
+        StationEthanolReadingCreate: {
+            /**
+             * Ethanol Pct
+             * @description Ethanol percent by volume, 0-100
+             */
+            ethanol_pct: number | string;
+            /**
+             * Notes
+             * @description Notes
+             */
+            notes?: string | null;
+            /**
+             * Pump Label
+             * @description The pump's label, one of ('E0', 'E5', 'E10', 'E15', 'E85', 'OTHER')
+             */
+            pump_label: string;
+            /**
+             * Read On
+             * Format: date
+             * @description The day it was read
+             */
+            read_on: string;
+            /**
+             * Source
+             * @description Where the percent came from, one of ('tester', 'label', 'assumed')
+             */
+            source: string;
+        };
+        /**
+         * StationEthanolReadingListResponse
+         * @description A station's readings, newest first (by read_on, then id).
+         */
+        StationEthanolReadingListResponse: {
+            /** Readings */
+            readings: components["schemas"]["StationEthanolReadingResponse"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * StationEthanolReadingResponse
+         * @description A stored reading.
+         */
+        StationEthanolReadingResponse: {
+            /** Address Book Id */
+            address_book_id: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created By User Id
+             * @description Who added it; null when auth is off
+             */
+            created_by_user_id?: number | null;
+            /**
+             * Ethanol Pct
+             * @description Ethanol percent by volume, 0-100
+             */
+            ethanol_pct: string;
+            /** Id */
+            id: number;
+            /**
+             * Notes
+             * @description Notes
+             */
+            notes?: string | null;
+            /**
+             * Pump Label
+             * @description The pump's label
+             */
+            pump_label: string;
+            /**
+             * Read On
+             * Format: date
+             * @description The day it was read
+             */
+            read_on: string;
+            /**
+             * Source
+             * @description Where the percent came from: tester, label or assumed
+             */
+            source: string;
+        };
+        /**
          * StationFuelKind
          * @description What the caller bought of one fuel kind at a station.
          *
@@ -23806,6 +23938,106 @@ export interface operations {
             header?: never;
             path: {
                 entry_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    list_ethanol_readings_api_address_book__entry_id__ethanol_readings_get: {
+        parameters: {
+            query?: {
+                pump_label?: string | null;
+                /** @description Only the newest reading (per pump_label) */
+                newest?: boolean;
+            };
+            header?: never;
+            path: {
+                entry_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StationEthanolReadingListResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    create_ethanol_reading_api_address_book__entry_id__ethanol_readings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StationEthanolReadingCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StationEthanolReadingResponse"];
+                };
+            };
+            /** @description Validation error, or a request the server refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationProblem"] | components["schemas"]["DetailError"];
+                };
+            };
+        };
+    };
+    delete_ethanol_reading_api_address_book__entry_id__ethanol_readings__reading_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: number;
+                reading_id: number;
             };
             cookie?: never;
         };

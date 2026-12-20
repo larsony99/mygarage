@@ -23985,6 +23985,160 @@
         "title": "SpotRentalUpdate",
         "type": "object"
       },
+      "StationEthanolReadingCreate": {
+        "description": "A new reading: what one pump at the station gave on a day.",
+        "properties": {
+          "ethanol_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Ethanol percent by volume, 0-100",
+            "title": "Ethanol Pct"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Notes",
+            "title": "Notes"
+          },
+          "pump_label": {
+            "description": "The pump's label, one of ('E0', 'E5', 'E10', 'E15', 'E85', 'OTHER')",
+            "maxLength": 10,
+            "title": "Pump Label",
+            "type": "string"
+          },
+          "read_on": {
+            "description": "The day it was read",
+            "format": "date",
+            "title": "Read On",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the percent came from, one of ('tester', 'label', 'assumed')",
+            "maxLength": 10,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pump_label",
+          "read_on",
+          "ethanol_pct",
+          "source"
+        ],
+        "title": "StationEthanolReadingCreate",
+        "type": "object"
+      },
+      "StationEthanolReadingListResponse": {
+        "description": "A station's readings, newest first (by read_on, then id).",
+        "properties": {
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/StationEthanolReadingResponse"
+            },
+            "title": "Readings",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "readings",
+          "total"
+        ],
+        "title": "StationEthanolReadingListResponse",
+        "type": "object"
+      },
+      "StationEthanolReadingResponse": {
+        "description": "A stored reading.",
+        "properties": {
+          "address_book_id": {
+            "title": "Address Book Id",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who added it; null when auth is off",
+            "title": "Created By User Id"
+          },
+          "ethanol_pct": {
+            "description": "Ethanol percent by volume, 0-100",
+            "title": "Ethanol Pct",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Notes",
+            "title": "Notes"
+          },
+          "pump_label": {
+            "description": "The pump's label",
+            "title": "Pump Label",
+            "type": "string"
+          },
+          "read_on": {
+            "description": "The day it was read",
+            "format": "date",
+            "title": "Read On",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the percent came from: tester, label or assumed",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address_book_id",
+          "pump_label",
+          "read_on",
+          "ethanol_pct",
+          "source",
+          "created_at"
+        ],
+        "title": "StationEthanolReadingResponse",
+        "type": "object"
+      },
       "StationFuelKind": {
         "description": "What the caller bought of one fuel kind at a station.\n\nOnly fills with a cost and a quantity count here, so `spent / quantity` is\nthe average price. Quantity is litres, or kWh for `electric`.",
         "properties": {
@@ -38612,6 +38766,210 @@
         "summary": "Update Entry",
         "tags": [
           "address-book"
+        ]
+      }
+    },
+    "/api/address-book/{entry_id}/ethanol-readings": {
+      "get": {
+        "description": "A station's readings, newest first (read_on, then id); `?pump_label=` filters.",
+        "operationId": "list_ethanol_readings_api_address_book__entry_id__ethanol_readings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pump_label",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 10,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pump Label"
+            }
+          },
+          {
+            "description": "Only the newest reading (per pump_label)",
+            "in": "query",
+            "name": "newest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the newest reading (per pump_label)",
+              "title": "Newest",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationEthanolReadingListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Ethanol Readings",
+        "tags": [
+          "Ethanol readings"
+        ]
+      },
+      "post": {
+        "description": "Log what one of the station's pumps gave.",
+        "operationId": "create_ethanol_reading_api_address_book__entry_id__ethanol_readings_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StationEthanolReadingCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationEthanolReadingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Ethanol Reading",
+        "tags": [
+          "Ethanol readings"
+        ]
+      }
+    },
+    "/api/address-book/{entry_id}/ethanol-readings/{reading_id}": {
+      "delete": {
+        "description": "Delete a reading; 404 when it isn't this station's.",
+        "operationId": "delete_ethanol_reading_api_address_book__entry_id__ethanol_readings__reading_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reading_id",
+            "required": true,
+            "schema": {
+              "title": "Reading Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DetailError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error, or a request the server refused"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Ethanol Reading",
+        "tags": [
+          "Ethanol readings"
         ]
       }
     },
