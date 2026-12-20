@@ -15,6 +15,7 @@ from app.models.dtc_definition import DTCDefinition
 from app.models.external_vehicle import ExternalVehicle
 from app.models.financing import FinancingRecord
 from app.models.fuel import FuelRecord
+from app.models.fuel_component import FuelRecordComponent
 from app.models.hours import HoursRecord
 from app.models.insurance import (
     InsuranceCoverage,
@@ -43,6 +44,7 @@ from app.models.service_visit import ServiceVisit
 from app.models.settings import Setting
 from app.models.spot_rental import SpotRental
 from app.models.spot_rental_billing import SpotRentalBilling
+from app.models.station_ethanol_reading import StationEthanolReading
 from app.models.supply import Supply, SupplyPurchase, SupplyUsage
 from app.models.tax import TaxRecord
 from app.models.tire import Tire, TireReading
@@ -71,6 +73,8 @@ __all__ = [
     "SpotRental",
     "SpotRentalBilling",
     "FuelRecord",
+    "FuelRecordComponent",
+    "StationEthanolReading",
     "HoursRecord",
     "OdometerRecord",
     "TaxRecord",

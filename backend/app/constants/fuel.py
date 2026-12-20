@@ -96,6 +96,30 @@ UNKNOWN_PAYMENT_METHOD = "That payment method isn't one the app knows"
 UNKNOWN_TRIP_TYPE = "That trip type isn't one the app knows"
 UNKNOWN_FUEL_TYPE = "That fuel type isn't one the app knows"
 
+#: The pump labels a fill-up component or a station ethanol reading carries.
+#: US pumps sell E0, E15 and a flex "E85" that is often 51-83 % ethanol, so
+#: FuelGradeEnum's EN 16942 labels don't cover them. A label is a name, not a
+#: measurement: the ethanol share always comes from `ethanol_pct`.
+ETHANOL_PUMP_LABELS: tuple[str, ...] = ("E0", "E5", "E10", "E15", "E85", "OTHER")
+
+#: Where an ethanol percent came from: measured with a tester, read off the
+#: pump label, or assumed.
+ETHANOL_SOURCES: tuple[str, ...] = ("tester", "label", "assumed")
+
+#: The pump labels that are also an EN 16942 grade, for a blended fill-up's
+#: parent `fuel_grade`. E0, E15 and OTHER have no grade.
+PUMP_LABEL_FUEL_GRADES: dict[str, FuelGradeEnum] = {
+    "E5": FuelGradeEnum.E5,
+    "E10": FuelGradeEnum.E10,
+    "E85": FuelGradeEnum.E85,
+}
+
+#: The most components one fill-up may be split into.
+MAX_FUEL_COMPONENTS = 10
+
+UNKNOWN_PUMP_LABEL = "That pump label isn't one the app knows"
+UNKNOWN_ETHANOL_SOURCE = "The ethanol source has to be tester, label or assumed"
+
 #: Which EN 16942 labels a fuel type can be dispensed as. A hybrid refuels
 #: with petrol; a flex vehicle on E85 picks E85 through ``fuel_type_used``.
 GRADES_FOR_FUEL_TYPE: dict[FuelTypeEnum, tuple[FuelGradeEnum, ...]] = {

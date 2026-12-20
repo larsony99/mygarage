@@ -79,6 +79,9 @@ class FuelRecord(Base):
     # like the two above; NULL on every pre-existing row.
     fuel_grade: Mapped[str | None] = mapped_column(String(10))
     is_full_tank: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Fuel gauge before filling, 0-100 % (migration 172). Only a partial
+    # fill-up needs it, to know how much fuel was already in the tank.
+    tank_level_before_pct: Mapped[Decimal | None] = mapped_column(ScaledNumeric(5, 2))
     missed_fillup: Mapped[bool] = mapped_column(Boolean, default=False)
     is_hauling: Mapped[bool] = mapped_column(
         Boolean,
@@ -113,6 +116,17 @@ class FuelRecord(Base):
 
     # Relationships
     vehicle: Mapped[Vehicle] = relationship("Vehicle", back_populates="fuel_records")
+    # A blended fill-up's pumps (migration 172); empty for a single-fuel one.
+    # selectin: async never lazy-loads, and every fuel response carries them.
+    # passive_deletes: the FK's ON DELETE CASCADE removes them with the row.
+    components: Mapped[list[FuelRecordComponent]] = relationship(
+        "FuelRecordComponent",
+        back_populates="fuel_record",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="FuelRecordComponent.position",
+        lazy="selectin",
+    )
 
     __table_args__ = (
         Index("idx_fuel_records_vin", "vin"),
@@ -131,4 +145,5 @@ class FuelRecord(Base):
     )
 
 
+from app.models.fuel_component import FuelRecordComponent
 from app.models.vehicle import Vehicle

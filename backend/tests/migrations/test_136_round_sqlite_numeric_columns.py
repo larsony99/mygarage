@@ -33,7 +33,18 @@ MIGRATIONS = Path(_m.__file__).parent
 
 #: Model Numeric columns added after 136, as table.column. A new one goes here,
 #: never into 136: a historical migration doesn't follow later models (Fable F-2).
-ADDED_AFTER_136: frozenset[str] = frozenset()
+ADDED_AFTER_136: frozenset[str] = frozenset(
+    {
+        # Migration 172, fuel blending.
+        "vehicles.fuel_tank_capacity_liters",
+        "fuel_records.tank_level_before_pct",
+        "fuel_record_components.liters",
+        "fuel_record_components.price_per_unit",
+        "fuel_record_components.cost",
+        "fuel_record_components.ethanol_pct",
+        "station_ethanol_readings.ethanol_pct",
+    }
+)
 
 MILE_KM = Decimal("1.609344")
 DAY = date(2026, 9, 1)
