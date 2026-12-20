@@ -17,6 +17,10 @@
   - [x] Build r1 fix (generator r2, 2026-12-20): F1/F2 bounds and the F5 grade rule in
     fuel_blend.blend_totals, eval-r2 tests adopted; feat/fuel-blending 72405898..9dd2263c
     (2 commits, pushed). Both DB legs: only the 7 known environment failures.
+  - [x] Eval of fix r2 (evaluator r3, 2026-12-20): APPROVE for the decision-independent
+    slice; F1/F2/F5 verified on SQLite and PG; new MINOR F8 (legacy non-canonical
+    fuel_type_used loses the label grade on edit) + INFO F9, both for build r2; diesel
+    vehicle with unset fuel_type_used ruled acceptable for v1 (C02/C18 wording). eval-r3.md.
   - [ ] Build r2: calculator (C06-C08, C21 calc part), tank % (C09-C10), frontend
     (C08, C12, C15, C18, C24 form), after Isaac answers the open decisions
 - [ ] Phase 4 deploy + data migration

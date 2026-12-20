@@ -41,6 +41,13 @@ lines.
   - `fuel_grade` = the shared EN 16942 grade when every component has the same pump_label
     and that label maps to a FuelGradeEnum value (C20), else NULL. `fuel_type_used`,
     octane and every other parent field are stored as sent.
+  - (r3) The label grade is stored only when `fuel_type_used` is unset or a petrol-family
+    type (gasoline, hybrid, plugin_hybrid, e85); any other type (diesel, propane_lpg, cng,
+    hydrogen, electric, other) gets `fuel_grade` NULL, on create, edit and import. The
+    stored `fuel_type_used` is compared in canonical form (`normalize_fuel_type`), so a
+    legacy `Gasoline` row counts as gasoline. v1 does not consult the vehicle's
+    `fuel_type`: a blend on a diesel vehicle with `fuel_type_used` unset keeps the label
+    grade (accepted gap; C18 stops it in the UI).
   - Computed parent values obey the typed parent's bounds (liters <= 9999.999, cost <=
     MONEY_MAX, price_per_unit <= UNIT_PRICE_MAX); past them the request is a 422 on SQLite
     and PostgreSQL alike (r2).
@@ -230,7 +237,9 @@ lines.
 - C18 UI uses `src/components/ui/` primitives and theme tokens only. The blend editor is
   off by default, so the single-fuel form looks, tabs and auto-totals exactly as today;
   with the editor on, the parent volume/price/cost boxes are read-only and show the
-  server's C02 values (the form's existing auto-total does not run on them). Verify:
+  server's C02 values (the form's existing auto-total does not run on them). (r3) The
+  pump-label picker is offered only when the fill's fuel type (or, if unset, the vehicle's
+  `fuel_type`/`fuel_type_secondary`) is petrol-family per C02. Verify:
   existing `FuelRecordForm.*.test.tsx` pass unedited, FuelComponentsEditor.test.tsx covers
   the read-only totals, plus a manual screenshot of the default form on CT236.
 - C19 Manual end to end on CT236: log an E85 + E10 fill, see blend % and tank %, add a
@@ -355,3 +364,14 @@ Generator disputes from its build r1 log entry, ruled in eval-r2.md:
 - Added from findings F1/F2: C02 computed parent values obey the typed parent's bounds
   (422 on both databases); C13 "anything the API accepts must import back from its own
   export".
+
+## Review r3 (evaluator, 2026-12-20, verification of fix r2)
+
+- F1/F2 verified on both databases (eval-r3.md); no wording change to the C02 bounds bullet.
+- C02: the generator's F5 grade rule written into the contract, plus the canonical
+  comparison of the stored `fuel_type_used` (new MINOR F8: a legacy `Gasoline` row loses
+  the grade on edit today).
+- Ruling on the generator's noted gap: a diesel vehicle with `fuel_type_used` unset keeping
+  the label grade is ACCEPTED for v1 (record-level field only; upstream doesn't enforce
+  grade-vs-type for typed grades); C18 now hides the pump-label picker for non-petrol fuel
+  types so the UI can't produce it.

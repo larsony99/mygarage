@@ -109,3 +109,21 @@ already formatted), ruff check (All checks passed!), pyright 0 errors (1865 warn
 Cleanup: compose down -v, /root/mg-test and logs removed; live mygarage untouched.
 Note: the grade rule keys only on fuel_type_used; a single-fuel diesel vehicle that leaves
 fuel_type_used unset still gets a label grade (the vehicle's fuel_type isn't consulted).
+
+## [2026-12-20] Evaluator r3: fix verification
+Verified generator fix r2 (feat/fuel-blending 72405898..9dd2263c) on CT236 (/root/mg-eval3,
+project mgeval3, memory 4096 for the runs, restored to 2048), one DB at a time, a dialect
+probe proving each leg (EV3-DIALECT=sqlite / postgresql). 25 new adversarial tests in
+eval-r3-tests/ (exact 9999.999 accepted + round trip, 9999.9995 422, edit atomic, tampered
+JSON row error with no orphans, MONEY_MAX exact accepted, +0.01 422 with the app's own
+message, gross checked before rebate, price/L cap, rebate == gross, grade rule on every
+fuel type, edit and import). Fuel set (generator 4 files + eval_r2 + eval_r3): SQLite and
+PG each 1 failed / 164 passed, 0 "Numeric overflow" log lines; wider fuel/import/export
+run 1 failed / 1348 (SQLite), 1346 (PG) passed. The one failure is eval-r3
+test_f5_legacy_capitalised_fuel_type_in_db = new MINOR F8 (stored `Gasoline` compared raw,
+grade NULL on edit). INFO F9: UNIT_PRICE_MAX at 0.001 L 422s after cent rounding (correct).
+Eval-r2 file adopted unchanged (ruff wrapping only, AST identical); fix commits add test
+lines only (numstat 0 deletions in tests). Ruled the diesel-vehicle/unset fuel_type_used
+gap acceptable for v1; contract C02 (grade rule + canonical comparison) and C18 (no pump
+labels on non-petrol) updated, "Review r3". Verdict APPROVE for the decision-independent
+slice; F8 to fix in build r2. Cleaned mgeval3 stack, /root/mg-eval3, logs and runner.
