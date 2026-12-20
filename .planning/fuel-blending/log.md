@@ -127,3 +127,36 @@ lines only (numstat 0 deletions in tests). Ruled the diesel-vehicle/unset fuel_t
 gap acceptable for v1; contract C02 (grade rule + canonical comparison) and C18 (no pump
 labels on non-petrol) updated, "Review r3". Verdict APPROVE for the decision-independent
 slice; F8 to fix in build r2. Cleaned mgeval3 stack, /root/mg-eval3, logs and runner.
+
+## [2026-12-20] Generator build r2 (calculator + tank %)
+Planner-of-record first: recorded Isaac's 3 decisions as RESOLVED in contract.md (Review
+r4: C06 fill-to-full only, C09 entered E% used as is, C10 rewritten; partial/fixed-amount
+split parked in plan.md Backlog), planning commit b478805a, before any code.
+Code on feat/fuel-blending 9dd2263c..c399bf82 (4 commits, pushed; origin had not moved):
+1. 14154538 F8: blend_fuel_grade canonicalises fuel_type_used (normalize_fuel_type); an
+   unrecognised non-blank type gets no grade, blank counts as unset. eval-r3 test file
+   adopted into tests/integration/routes/ (ruff wrapping only); dialect probe and runner
+   left as evaluator tooling.
+2. dd8a5ebc pure math in fuel_blend: plan_fill_to_full (C06/C07/C21) and the tank chain
+   tank_ethanol_pcts (C09/C10) with 43 new unit cases (19-row hand-computed table).
+3. 4007676a tank_ethanol_pct on every fuel read (column-level selects, recomputed on read)
+   and POST /api/vehicles/{vin}/fuel/blend-plan (services/blend_plan.py; read gate +
+   `# tripwire: read-only`; newest_reading moved there from the readings route);
+   openapi.json/api.generated.ts regenerated.
+4. c399bf82 registers BlendPlanInputUsed.source in test_response_contract COMPUTED_VOCAB
+   (registry edit, C04(iii)); found by the first full SQLite run.
+Planner rulings in r4 the evaluator should check: (a) no-E% fill and partial-without-gauge
+are NULL (nothing to carry) besides the owner's two named cases; (b) the chain restarts at
+the next fill at that fill's own E% rather than staying NULL; (c) closest_pct == result_pct
+in every branch (contract C06 wording adjusted); (d) liquid fills = liters > 0 or a
+missed fill that isn't kWh/propane.
+CT236 (/root/mg-test, project mgtest, memory 4096 for the runs, restored to 2048), full CI
+path list, one leg at a time: SQLite 7 failed / 17266 passed / 938 skipped (a first run
+before commit 4 had 8: + test_every_vocabulary_field_is_accounted_for); PG 16 7 failed /
+18136 passed / 68 skipped. The 7 = test_url_validation x6 + test_is_private_address
+fe80::1 (known environment). Tree on CT236 md5-verified identical to c399bf82. Fuel set
+alone: 243 passed. Mac: ruff format --check (1440 files already formatted), ruff check
+(All checks passed!), pyright 0 errors / 1865 warnings, authz tripwire no findings.
+Cleanup: compose down -v, /root/mg-test, runner and logs removed; live mygarage untouched
+(Up 4 hours (healthy)). Frontend (C08 UI, C12 editor, C15, C18, C24 form) not started.
+

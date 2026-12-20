@@ -123,9 +123,10 @@ lines.
   current > cap. Response: `{reachable, fill_l, pump_a_l, pump_b_l, result_pct,
   closest_pct, inputs_used}` where `inputs_used` echoes every defaulted value and, for
   defaulted pump %s, the reading id and read_on date. (r4) `result_pct` is the % the
-  returned volumes give; `closest_pct` equals it when `reachable` is false and is null
-  when reachable. The current-% default is the newest fill's C09 `tank_ethanol_pct`;
-  when that is null (C10) the route 422s naming `current_pct` unless the user types it.
+  returned volumes give; `closest_pct` always equals it (C07's "closest" in the
+  unreachable branches, the same number when reachable, never null). The current-%
+  default is the newest fill's C09 `tank_ethanol_pct`; when that is null (C10) the
+  route 422s naming `current_pct` unless the user types it.
   Volumes and percents rounded per C21;
   `pump_a_l + pump_b_l == fill_l` exactly after rounding. Verify: >= 12 table-driven cases
   in test_fuel_blend.py with hand-written expected litres, matched within 0.001 L and
@@ -401,7 +402,7 @@ Generator disputes from its build r1 log entry, ruled in eval-r2.md:
 ## Review r4 (planner-of-record, 2026-12-20, owner decisions)
 
 - Open decisions 1-3 marked RESOLVED with Isaac's answers.
-- C06: fill-to-full only (decision 1); `closest_pct` vs `result_pct` defined; current-%
+- C06: fill-to-full only (decision 1); `closest_pct` == `result_pct` in every branch (fits C07); current-%
   default is the newest fill's tank %, 422 naming `current_pct` when that is null.
 - C09: added E% is the entered component E% (decision 2), `ethanol_source` ignored by the
   math; recompute-on-read stated; which records are liquid fills.
