@@ -10,8 +10,11 @@
   - 3 open decisions for Isaac listed in contract.md (still open)
 - [ ] Phase 3 build / evaluate rounds
   - [x] Build r1 (generator, 2026-12-20): decision-independent backend slice,
-    feat/fuel-blending 8b8bddf8..72405898 (4 commits, pushed). Awaiting evaluator r1 of the build.
-  - [ ] Eval of build r1
+    feat/fuel-blending 8b8bddf8..72405898 (4 commits, pushed).
+  - [x] Eval of build r1 (evaluator r2, 2026-12-20): REVISE, 2 MAJOR (F1 litre cap
+    bypass breaks the JSON round trip, F2 computed cost past MONEY_MAX on SQLite); see
+    eval-r2.md. Disputes all accepted, contract.md "Review r2".
+  - [ ] Build r1 fix: F1/F2 in fuel_blend.blend_totals, adopt eval-r2-tests/test_fuel_blending_eval_r2.py
   - [ ] Build r2: calculator (C06-C08, C21 calc part), tank % (C09-C10), frontend
     (C08, C12, C15, C18, C24 form), after Isaac answers the open decisions
 - [ ] Phase 4 deploy + data migration

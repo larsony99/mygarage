@@ -64,3 +64,21 @@ Contract notes for the evaluator (contract.md not edited):
 - ethanol_pct without ethanol_source is a 422 too (contract: source required when pct set).
 - JSON backup numbers are floats (existing _json_value convention), so components
   export as numbers, not strings.
+
+## [2026-12-20] Evaluator r2: build review
+Reviewed feat/fuel-blending 8b8bddf8..72405898 (41 files) against C01-C24 and the 13
+modified existing test files. Ran on CT236 in an isolated stack (/root/mg-eval, project
+mgeval; live /opt/mygarage untouched; memory 4096 for the runs, restored to 2048):
+full CI path list SQLite 10 failed / 17132 passed / 938 skipped, PG 9 failed / 18003
+passed / 68 skipped = the 7 environment failures (confirmed identical on clean v3.12.1:
+wildcard DNS resolves *.example.com to 10.69.20.7, plus fe80::1) + eval findings.
+test_172 ran on the PG leg (not skipped). A cross-version script ran 172 on the real
+v3.12.1 schema (64 tables) and then v3.12.1 ORM code on the migrated DB, OK on both DBs.
+ruff and the authz tripwire clean.
+Verdict REVISE: no BLOCKER; MAJOR F1 (component litres bypass the 9999.999 parent cap, and
+that row's own JSON export fails to import) and F2 (computed parent cost past MONEY_MAX is
+stored on SQLite; PG 422s only through DB overflow). Fix both in fuel_blend.blend_totals.
+All 5 generator disputes accepted; contract.md edited (C01, C02 bounds, C04(a), C11, C13,
+C24) with a "Review r2" section. 22 adversarial tests + runners in eval-r2-tests/
+(19 pass; 3 fail on SQLite, 2 on PG, all from F1/F2). Cleaned up mgeval and the
+generator's /root/mg-test, /root/mg-test2, mgtest logs and run scripts.

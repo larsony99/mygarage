@@ -22,7 +22,8 @@ lines.
   exactly 1 component is allowed (it records a measured E% for an ordinary fill).
   The API accepts/returns `components: [...]` on create, update, get and list (list items
   carry them too). 422 for: pct outside 0-100, liters <= 0, more than 10 components,
-  unknown source or pump_label, ethanol_source without ethanol_pct, components on a
+  unknown source or pump_label, ethanol_source without ethanol_pct, ethanol_pct without
+  ethanol_source (r2), components on a
   missed_fillup, components together with kwh or propane amounts, and a mix of priced and
   unpriced components (some with price_per_unit/cost, some with neither).
   Verify: `backend/tests/integration/routes/test_fuel_components.py` (create with 1, 2 and 3
@@ -40,6 +41,9 @@ lines.
   - `fuel_grade` = the shared EN 16942 grade when every component has the same pump_label
     and that label maps to a FuelGradeEnum value (C20), else NULL. `fuel_type_used`,
     octane and every other parent field are stored as sent.
+  - Computed parent values obey the typed parent's bounds (liters <= 9999.999, cost <=
+    MONEY_MAX, price_per_unit <= UNIT_PRICE_MAX); past them the request is a 422 on SQLite
+    and PostgreSQL alike (r2).
   Verify: test_fuel_components.py asserts each parent field on a hand-computed E85+E10 case:
   priced without rebate, priced with rebate, unpriced with a typed total, rebate > gross
   (422), and a sent parent `liters` that differs from the sum (overwritten).
@@ -53,7 +57,12 @@ lines.
   only differences are additive response keys (`components: []`, `blend_ethanol_pct: null`,
   `tank_ethanol_pct`, `tank_level_before_pct: null`), the version bumps in C13 and the new
   CSV columns in C13. The migration modifies no existing row. Verify: (a) whole existing
-  suite green, with edits only to the export coverage/version/corpus tests named in C13;
+  suite green; edits to existing tests are limited to (i) the export coverage/version/
+  corpus tests named in C13, (ii) CSV/JSON version literals and fuel CSV header lists that
+  move with C13's bumps, and (iii) registries that must list a new column or field
+  (test_136 ADDED_AFTER_136, _money_names MONEY_COLUMNS, test_money_input_bounds CASES,
+  test_update_null_contract, test_export_column_classification); no assertion is removed
+  or loosened, and the eval round lists every edited file (r2);
   (b) `test_fuel_components.py::test_single_fuel_payload_unchanged` compares a single-fuel
   create/get with a frozen expected dict; (c) C05's test checks a pre-seeded fuel row and
   vehicle row are identical after upgrade.
@@ -158,7 +167,8 @@ lines.
 
 - C11 Table `station_ethanol_readings`, per AddressBook entry and pump_label (C20), with
   read_on date, ethanol_pct (0-100, 2 dp), source (tester|label|assumed), notes,
-  created_by_user_id (NULL when auth is off), created_at. Routes under
+  created_by_user_id (NULL when auth is off), created_at (written by the app in UTC, no
+  server default: test_134 forbids new func.now() defaults; r2). Routes under
   `/api/address-book/{id}/ethanol-readings`: GET (newest first by read_on, then id; optional
   `?pump_label=`), POST, DELETE `/{reading_id}`. Access is the same as the address book
   itself: any signed-in user (or anyone when auth mode is none) may read, add and delete,
@@ -180,7 +190,10 @@ lines.
 - C13 Existing surfaces keep working. Full backup/restore (DB snapshot) carries the new
   tables. Vehicle JSON export nests `components` per fuel record (every component column)
   and the vehicle section carries `fuel_tank_capacity_liters`; JSON_SCHEMA_VERSION
-  10 -> 11. Import of a v11 file recreates components and recomputes the parent through
+  10 -> 11. JSON numbers follow the existing `_json_value` convention (floats), and a round
+  trip must still restore every stored component and parent value exactly (r2). Anything
+  the API accepts must import back from its own export (r2). Import of a v11 file
+  recreates components and recomputes the parent through
   the C02 code path, ending with the same parent values as exported; a v10 file imports as
   before. Station readings are not in the vehicle JSON (only in the full backup). CSV
   keeps one row per fill with totals plus `blend_ethanol_pct` and `tank_level_before_pct`
@@ -257,7 +270,8 @@ lines.
 - C24 Vehicle tank capacity. `fuel_tank_capacity_liters` (Numeric(6,2), > 0 and <= 2000,
   nullable) is on vehicle create/update/response schemas and the vehicle form (entered in
   the user's volume unit through the adapter), and in the vehicle JSON export (C13).
-  Verify: a vehicle route test (set, clear, 422 on 0 and negative, gal input converts) in
+  Verify: a vehicle route test (set, clear, 422 on 0 and negative; the API is litres only,
+  so "gal input converts" is verified in the vehicle-form frontend test, r2) in
   `tests/integration/routes/test_fuel_components.py`, and a units-manifest row for any
   touched vehicle form module.
 
@@ -324,3 +338,20 @@ Changes made to this file and why (details and citations in eval-r1.md):
   renumber at rebase), C24 (vehicle tank capacity field had no criterion).
 - Open decisions: kept 3; #1 reworded; #2 now also asks how an unknown tank % recovers
   (the draft's "until a measured fill" contradicted C10); #3 given a default.
+
+## Review r2 (evaluator, 2026-12-20, review of build r1)
+
+Generator disputes from its build r1 log entry, ruled in eval-r2.md:
+
+- C04 test-edit scope: ACCEPTED. Every edit in the 13 modified existing test files is a
+  version literal, a header list or a new-column/field registration (checked hunk by
+  hunk; none removes or loosens an assertion). C04(a) now names the allowed kinds of edit.
+- created_at without a server default: ACCEPTED (test_134 rule); noted in C11.
+- C24 "gal input converts" is a frontend check: ACCEPTED; moved to the vehicle form test.
+- ethanol_pct without ethanol_source is a 422: ACCEPTED; it follows from C01's "required
+  when ethanol_pct is set" and is now listed among C01's 422 cases.
+- JSON numbers as floats: ACCEPTED with a condition added to C13 (exact round trip; eval-r2
+  test_c13_precise_component_values_survive_json_floats passes on both databases).
+- Added from findings F1/F2: C02 computed parent values obey the typed parent's bounds
+  (422 on both databases); C13 "anything the API accepts must import back from its own
+  export".
