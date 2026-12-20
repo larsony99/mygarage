@@ -544,6 +544,12 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         "app.routes.auth.login",
         "a constant per challenge branch",
     ),
+    # The blend calculator (fuel blending, C06) labels each input it used with
+    # a constant per branch; nothing reads it from a row.
+    ("BlendPlanInputUsed", "source"): (
+        "app.services.blend_plan.plan_blend",
+        "a constant per branch",
+    ),
     ("AnchorProposal", "origin"): (
         "app.services.maintenance_service._plan_item",
         "every branch sets a constant",
