@@ -44,9 +44,14 @@ test layout and how CI runs (SQLite and PostgreSQL).
    measured %, source (tester / label / assumed). Latest reading pre-fills the calculator.
    History shows seasonal blend changes.
 
-Out of scope v1 (park for later): partial-fill / fixed-dollar split planning
-(pending Isaac's answer), range-based level estimation from miles and MPG,
-E-content vs MPG analytics.
+Out of scope v1 (park for later): see Backlog.
+
+## Backlog (not v1)
+
+- Partial / fixed-gallon / fixed-dollar split planning ("I'm putting in $40 or 5 gal,
+  what split?"). Isaac 2026-12-20: v1 calculator is fill-to-full only.
+- Range-based level estimation from miles and MPG.
+- E-content vs MPG analytics.
 
 Separate PR: CarScope CSV importer (needs a real export from Isaac first).
 
@@ -69,7 +74,7 @@ message Isaac. New upstream release tags are reported.
 
 ## Open questions for Isaac
 
-1. Partial fills ("I'm putting in $40, what split?") in v1, or fill-to-full only?
+1. Partial fills in v1? ANSWERED 2026-12-20: fill-to-full only (backlog).
 2. Vehicle and tank size.
 3. A CarScope CSV export (for the importer).
 4. Ethanol tester: buy one, or log label/assumed values for now?

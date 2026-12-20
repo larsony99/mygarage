@@ -1,8 +1,9 @@
 # Fuel blending: contract (generator r1 + evaluator r1 edits)
 
 Status: generator draft r1, reviewed and edited by evaluator r1 (see "Review r1" at the
-end and eval-r1.md). Nothing is built until Isaac answers the open decisions. IDs C01-C19
-keep their meaning; C20-C24 were added by the evaluator.
+end and eval-r1.md). Isaac answered the open decisions on 2026-12-20 (all RESOLVED, see
+"Open decisions" and "Review r4"). IDs C01-C19 keep their meaning; C20-C24 were added by
+the evaluator.
 
 Notation: E% = ethanol percent by volume, 0-100. "pp" = percentage points. All volumes are
 stored and sent over the API in litres; all prices per litre. "gal" means the user's gallon
@@ -109,7 +110,8 @@ lines.
 
 ## Calculator
 
-- C06 Pure function `plan_fill_to_full(cap_l, current_l, current_pct, pump_a_pct,
+- C06 (r4: v1 is fill-to-full only, Open decision 1; no fixed-gallon or fixed-dollar
+  split) Pure function `plan_fill_to_full(cap_l, current_l, current_pct, pump_a_pct,
   pump_b_pct, target_pct)` in `backend/app/services/fuel_blend.py`, Decimal in and out:
   Fill = cap - current, A = (cap*T - current*current_pct - Fill*B%) / (A% - B%),
   B = Fill - A. Exposed via `POST /api/vehicles/{vin}/fuel/blend-plan` with body
@@ -120,7 +122,11 @@ lines.
   after defaults (named in the error), or any % is outside 0-100, or cap <= 0, or
   current > cap. Response: `{reachable, fill_l, pump_a_l, pump_b_l, result_pct,
   closest_pct, inputs_used}` where `inputs_used` echoes every defaulted value and, for
-  defaulted pump %s, the reading id and read_on date. Volumes and percents rounded per C21;
+  defaulted pump %s, the reading id and read_on date. (r4) `result_pct` is the % the
+  returned volumes give; `closest_pct` equals it when `reachable` is false and is null
+  when reachable. The current-% default is the newest fill's C09 `tank_ethanol_pct`;
+  when that is null (C10) the route 422s naming `current_pct` unless the user types it.
+  Volumes and percents rounded per C21;
   `pump_a_l + pump_b_l == fill_l` exactly after rounding. Verify: >= 12 table-driven cases
   in test_fuel_blend.py with hand-written expected litres, matched within 0.001 L and
   0.01 pp: empty, half and near-full tank, target equal to current %, pumps passed in either
@@ -155,20 +161,36 @@ lines.
   - full fill (`is_full_tank`): remaining = max(0, cap - fill_liters); after = cap;
   - partial fill with `tank_level_before_pct`: remaining = level/100 * cap;
     after = min(cap, remaining + fill_liters);
-  - added E% = the C03 blend % for a fill with components, else per Open decision 2;
+  - added E% = the C03 blend % of the E%s the user entered on the fill's components
+    (r4, Open decision 2: what the user enters, a label default such as E10 = 10 typed or
+    prefilled in the UI counts as entered; `ethanol_source` is recorded but never changes
+    the math, and the app never infers an E% from a label, grade or station);
   - new% = (remaining*prev% + fill_liters*added%) / (remaining + fill_liters), rounded per
     C21 only at output (the chain carries full Decimal precision);
   - when remaining == 0, prev% is not needed.
+  Recomputed on every read, so an edit to any earlier fill (its components' E%, litres,
+  gauge, full flag, date) moves every later fill's value on the next GET (C17).
+  Liquid fills are records with `liters` > 0 or `missed_fillup`; kWh-only and
+  propane-only records are skipped and get `tank_ethanol_pct` null.
   Exposed as `tank_ethanol_pct` on FuelRecordResponse (get and list). Verify: 3-to-5-fill
   hand-computed sequences in test_fuel_blend.py within 0.01 pp, including a fill larger
   than capacity, a partial with a gauge reading, a readingless fill after the last full
   tank, and two fills on the same date ordered by time.
-- C10 The chain is unknown (NULL) at and after: a `missed_fillup` record (fuel of unknown
-  amount and E% went in), a partial fill without `tank_level_before_pct`, a fill whose added
-  E% is unknown, or a vehicle without tank capacity (then every fill is NULL). Once unknown
-  it becomes known again only per Open decision 2 (default if unanswered: at a full fill
-  whose remaining (C09) is 0), or in the calculator when the user types a current tank %
-  (not persisted). Verify: test_fuel_blend.py, one case per trigger and one recovery case.
+- C10 (rewritten r4 per Open decision 2) No "unknown until measured" state: an entered
+  E% is used as is, whatever its source. `tank_ethanol_pct` is NULL only where the number
+  truly can't be computed from what was entered:
+  - the vehicle has no `fuel_tank_capacity_liters` (every fill NULL);
+  - a `missed_fillup` record (fuel of unknown amount and E% went in);
+  - a fill with no entered E% (no components, or a component without `ethanol_pct`);
+  - a partial fill without `tank_level_before_pct` (the fuel already in is unknown).
+  The chain is not held NULL afterwards: at the next computable fill it restarts. When
+  the previous tank % is not available (the first liquid fill, or the fill right after a
+  NULL one) and remaining > 0, the remaining fuel is counted at that fill's own added E%,
+  so its tank % equals its blend %; the owner checks the real content with the car's
+  flex-fuel sensor and edits the fill if it is wrong. The calculator's typed current %
+  (C06) is not persisted. Verify: test_fuel_blend.py, one case per NULL trigger, the
+  restart after each, and a sensor-correction case (edit the E% of an earlier component,
+  later values move).
 
 ## Station ethanol log
 
@@ -284,21 +306,21 @@ lines.
   `tests/integration/routes/test_fuel_components.py`, and a units-manifest row for any
   touched vehicle form module.
 
-## Open decisions (need Isaac)
+## Open decisions (RESOLVED by Isaac, 2026-12-20)
 
-1. Calculator scope: should v1 only answer "fill the tank to full, how much of each
-   pump?", or also "I'm putting in $40 (or 5 gallons), what split?" Default if no answer:
-   fill to full only; the fixed-amount version later.
-2. Fill-ups with no measured ethanol %: when you fill from a plain pump and don't test it,
-   should the app (a) assume the label (E10 = 10 %, plain gas = 10 %, E85 = a number you
-   pick, e.g. 70 %) so the tank % keeps going, or (b) show the tank % as unknown? And once
-   it is unknown, should it come back (a) at the next fill-up you do measure, accepting it
-   is a little off until then, or (b) only when you fill a nearly empty tank? Default if
-   no answer: (b) and (b), i.e. unknown until a fill that holds the whole tank.
-3. Upstream asks for a GitHub Discussion before a feature PR. Post one now, so the
-   maintainer can shape it before we build, or build first and propose it later with
-   screenshots? Default if no answer: post the Discussion now and start building on the
-   fork in parallel.
+1. RESOLVED 2026-12-20: calculator v1 is fill-to-full only. The partial, fixed-gallon and
+   fixed-dollar split is out of v1 and parked in plan.md's backlog. Affects C06.
+2. RESOLVED 2026-12-20: each component's ethanol % is simply what the user enters (a label
+   default such as E10 = 10, or the user's own E85 value, is allowed). The app does not
+   infer, estimate or mark unmeasured fills unknown; the owner confirms the real content
+   with the car's flex-fuel sensor and edits the fill if it is wrong. Tank % (C09) is
+   computed from the entered values carried forward fill to fill and recomputed when any
+   earlier fill is edited. The "unknown until measured" state machine is dropped from
+   C10; NULL only where the value truly can't be computed (missed_fillup, no tank
+   capacity, and the two missing-input cases listed in C10). `ethanol_source` is still
+   recorded but has no effect on the math. Affects C06 (current-% default), C09, C10.
+3. RESOLVED 2026-12-20: the upstream GitHub Discussion has been posted by the owner.
+   Nothing to do.
 
 ## Review r1 (evaluator, 2026-12-20)
 
@@ -375,3 +397,18 @@ Generator disputes from its build r1 log entry, ruled in eval-r2.md:
   the label grade is ACCEPTED for v1 (record-level field only; upstream doesn't enforce
   grade-vs-type for typed grades); C18 now hides the pump-label picker for non-petrol fuel
   types so the UI can't produce it.
+
+## Review r4 (planner-of-record, 2026-12-20, owner decisions)
+
+- Open decisions 1-3 marked RESOLVED with Isaac's answers.
+- C06: fill-to-full only (decision 1); `closest_pct` vs `result_pct` defined; current-%
+  default is the newest fill's tank %, 422 naming `current_pct` when that is null.
+- C09: added E% is the entered component E% (decision 2), `ethanol_source` ignored by the
+  math; recompute-on-read stated; which records are liquid fills.
+- C10: rewritten. The evaluator r1 default (unknown until a fill that holds the whole
+  tank) is replaced by the owner's rule. Planner ruling on the gap the decision leaves
+  open: the two missing-input cases (no E% entered, partial without a gauge reading) are
+  NULL because there is no number to carry, and the chain restarts at the next fill
+  instead of staying NULL, which is what "carried forward fill to fill" needs. The
+  evaluator may challenge the restart rule; the owner's sensor check is the backstop.
+
