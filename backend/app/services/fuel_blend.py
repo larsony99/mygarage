@@ -1,4 +1,5 @@
-"""Fuel blending math: a blended fill-up's totals and its ethanol percent.
+"""Fuel blending math: a blended fill-up's totals, its ethanol percent, the
+tank's ethanol percent fill to fill, and the fill-to-full pump split.
 
 Pure functions, Decimal in and out (no float). Every computed value is
 quantized ROUND_HALF_UP to its column's grain before it is stored or returned:
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.constants.fuel import GRADES_FOR_FUEL_TYPE, PUMP_LABEL_FUEL_GRADES, normalize_fuel_type
@@ -149,8 +151,8 @@ def blend_totals(
     return BlendTotals(liters, True, cost, price, grade)
 
 
-def blend_ethanol_pct(components: Sequence[Part]) -> Decimal | None:
-    """Volume-weighted ethanol percent; None without components or any unknown E%."""
+def blend_ethanol_pct_exact(components: Sequence[Part]) -> Decimal | None:
+    """Volume-weighted ethanol percent, unrounded; None without components or any unknown E%."""
     if not components:
         return None
     total_liters = Decimal(0)
@@ -162,4 +164,192 @@ def blend_ethanol_pct(components: Sequence[Part]) -> Decimal | None:
         ethanol_liters += Decimal(c.liters) * Decimal(c.ethanol_pct)
     if total_liters <= 0:
         return None
-    return q(ethanol_liters / total_liters, PCT_STEP)
+    return ethanol_liters / total_liters
+
+
+def blend_ethanol_pct(components: Sequence[Part]) -> Decimal | None:
+    """Volume-weighted ethanol percent to 0.01; None without components or any unknown E%."""
+    exact = blend_ethanol_pct_exact(components)
+    return q(exact, PCT_STEP) if exact is not None else None
+
+
+# ---------------------------------------------------------------------------
+# Tank ethanol percent (C09, C10)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TankFill:
+    """What the tank chain reads off one liquid fill-up.
+
+    `added_pct` is the E% the user entered on the fill's components (their
+    unrounded blend %), None when nothing was entered. Its source (tester,
+    label, assumed) never matters to the math.
+    """
+
+    id: int
+    date: date
+    liters: Decimal | None
+    is_full_tank: bool
+    added_pct: Decimal | None
+    filled_at: datetime | None = None
+    odometer_km: Decimal | None = None
+    missed_fillup: bool = False
+    tank_level_before_pct: Decimal | None = None
+
+
+def tank_order_key(fill: TankFill) -> tuple[date, datetime, bool, Decimal, int]:
+    """(date, time filled or start of day, odometer with none last, id)."""
+    when = fill.filled_at if fill.filled_at is not None else datetime.combine(fill.date, time.min)
+    when = when.replace(tzinfo=None)
+    return (
+        fill.date,
+        when,
+        fill.odometer_km is None,
+        fill.odometer_km if fill.odometer_km is not None else Decimal(0),
+        fill.id,
+    )
+
+
+def _tank_after(fill: TankFill, capacity: Decimal, before: Decimal | None) -> Decimal | None:
+    """The tank's E% right after `fill`, unrounded; None when it can't be computed.
+
+    `before` is the tank's E% after the previous fill, None when that one
+    couldn't be computed or there is none: then the fuel already in is counted
+    at this fill's own E% (the chain restarts here, C10).
+    """
+    if fill.missed_fillup:
+        return None  # fuel of unknown amount and E% went in
+    if fill.liters is None or fill.liters <= 0 or fill.added_pct is None:
+        return None
+    liters = Decimal(fill.liters)
+    if fill.is_full_tank:
+        remaining = max(Decimal(0), capacity - liters)
+    elif fill.tank_level_before_pct is not None:
+        remaining = Decimal(fill.tank_level_before_pct) / 100 * capacity
+    else:
+        return None  # a partial fill with no gauge: the fuel already in is unknown
+    if remaining <= 0 or before is None:
+        return fill.added_pct
+    return (remaining * before + liters * fill.added_pct) / (remaining + liters)
+
+
+def tank_ethanol_pcts(
+    fills: Sequence[TankFill], capacity: Decimal | None
+) -> dict[int, Decimal | None]:
+    """Each liquid fill's tank E% after filling, to 0.01, keyed by fill id.
+
+    Carried fill to fill at full precision in (date, time, odometer, id)
+    order and rounded only at output. Every value is None for a vehicle
+    without a tank capacity.
+    """
+    if capacity is None or capacity <= 0:
+        return {fill.id: None for fill in fills}
+    out: dict[int, Decimal | None] = {}
+    before: Decimal | None = None
+    for fill in sorted(fills, key=tank_order_key):
+        after = _tank_after(fill, Decimal(capacity), before)
+        out[fill.id] = q(after, PCT_STEP) if after is not None else None
+        before = after
+    return out
+
+
+def newest_tank_fill(fills: Sequence[TankFill]) -> TankFill | None:
+    """The last liquid fill in tank order, or None."""
+    return max(fills, key=tank_order_key) if fills else None
+
+
+# ---------------------------------------------------------------------------
+# Fill-to-full blend calculator (C06, C07, C21)
+# ---------------------------------------------------------------------------
+
+#: How close a result has to be to the target to count as reaching it (C07).
+REACH_TOLERANCE_PP = Decimal("0.01")
+
+#: Decimal division noise allowed when testing 0 <= A <= Fill before rounding:
+#: far below the 0.001 L grain, so it never turns a real miss into a hit.
+_LITRE_NOISE = Decimal("1e-12")
+
+
+@dataclass(frozen=True)
+class FillPlan:
+    """How much of each pump fills the tank to full.
+
+    `pump_a_l + pump_b_l == fill_l` exactly. `result_pct` is the tank % those
+    volumes give; `closest_pct` is the same number (the nearest the pumps can
+    get when `reachable` is False).
+    """
+
+    reachable: bool
+    fill_l: Decimal
+    pump_a_l: Decimal
+    pump_b_l: Decimal
+    result_pct: Decimal
+    closest_pct: Decimal
+
+
+def plan_fill_to_full(
+    cap_l: Decimal,
+    current_l: Decimal,
+    current_pct: Decimal,
+    pump_a_pct: Decimal,
+    pump_b_pct: Decimal,
+    target_pct: Decimal,
+) -> FillPlan:
+    """Split the fuel that fills the tank between pump A and pump B to hit `target_pct`.
+
+    Fill = cap - current; A = (cap*T - current*current% - Fill*B%) / (A% - B%);
+    B = Fill - A. Never a negative volume (C07): a full or over-full tank gets
+    no fuel; equal pumps put it all on A; a target past what the pumps can
+    give fills with the one pump that gets closest. Volumes round half up to
+    0.001 L and B is Fill minus rounded A, so the parts sum to Fill exactly.
+    Raises ValueError for a capacity <= 0, a negative current volume or a
+    percent outside 0-100.
+    """
+    cap = Decimal(cap_l)
+    current = Decimal(current_l)
+    cur_pct = Decimal(current_pct)
+    a_pct = Decimal(pump_a_pct)
+    b_pct = Decimal(pump_b_pct)
+    target = Decimal(target_pct)
+    if cap <= 0:
+        raise ValueError("The tank capacity must be more than 0")
+    if current < 0:
+        raise ValueError("The fuel already in the tank can't be negative")
+    for pct in (cur_pct, a_pct, b_pct, target):
+        if not Decimal(0) <= pct <= Decimal(100):
+            raise ValueError("Ethanol percents are 0-100")
+
+    fill = cap - current
+    if fill <= 0:
+        result = q(cur_pct, PCT_STEP)
+        zero = q(Decimal(0), LITERS_STEP)
+        return FillPlan(
+            abs(target - cur_pct) <= REACH_TOLERANCE_PP, zero, zero, zero, result, result
+        )
+
+    fill_l = q(fill, LITERS_STEP)
+
+    def mix(a_l: Decimal, b_l: Decimal) -> Decimal:
+        total = current + a_l + b_l
+        if total <= 0:
+            return cur_pct
+        return (current * cur_pct + a_l * a_pct + b_l * b_pct) / total
+
+    if a_pct == b_pct:
+        exact = mix(fill, Decimal(0))
+        result = q(mix(fill_l, Decimal(0)), PCT_STEP)
+        reachable = abs(exact - target) <= REACH_TOLERANCE_PP
+        return FillPlan(reachable, fill_l, fill_l, q(Decimal(0), LITERS_STEP), result, result)
+
+    a_exact = (cap * target - current * cur_pct - fill * b_pct) / (a_pct - b_pct)
+    if a_exact < -_LITRE_NOISE:
+        reachable, a_l = False, q(Decimal(0), LITERS_STEP)
+    elif a_exact > fill + _LITRE_NOISE:
+        reachable, a_l = False, fill_l
+    else:
+        reachable = True
+        a_l = min(q(max(a_exact, Decimal(0)), LITERS_STEP), fill_l)
+    b_l = fill_l - a_l
+    result = q(mix(a_l, b_l), PCT_STEP)
+    return FillPlan(reachable, fill_l, a_l, b_l, result, result)

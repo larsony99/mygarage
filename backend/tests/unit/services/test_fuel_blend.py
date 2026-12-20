@@ -1,6 +1,8 @@
-"""Fuel blending math (fuel_blend): C02 totals, C03 blend %, C20 grade map, C21 rounding."""
+"""Fuel blending math (fuel_blend): C02 totals, C03 blend %, C06/C07 calculator,
+C09/C10 tank %, C20 grade map, C21 rounding."""
 
 import ast
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,12 +13,16 @@ from app.schemas._money import MONEY_MAX, UNIT_PRICE_MAX
 from app.services.fuel_blend import (
     LITERS_STEP,
     Part,
+    TankFill,
     blend_ethanol_pct,
     blend_fuel_grade,
     blend_totals,
     component_cost,
+    newest_tank_fill,
+    plan_fill_to_full,
     q,
     shared_fuel_grade,
+    tank_ethanol_pcts,
 )
 
 D = Decimal
@@ -222,3 +228,275 @@ class TestPrecision:
         } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
         assert "math" not in imported
         assert "float(" not in source
+
+
+# ---------------------------------------------------------------------------
+# C06/C07 fill-to-full calculator. Expected litres are hand-computed from
+# A = (cap*T - cur*cur% - Fill*B%) / (A% - B%), B = Fill - A.
+# ---------------------------------------------------------------------------
+
+#: (id, cap, current_l, current%, A%, B%, target, reachable, pump_a_l, pump_b_l, result%)
+PLAN_CASES = [
+    # empty tank: (60x40 - 60x10) / 75 = 24
+    ("empty", "60", "0", "0", "85", "10", "40", True, "24.000", "36.000", "40.00"),
+    # half tank at E10: (2400 - 300 - 300) / 75 = 24
+    ("half", "60", "30", "10", "85", "10", "40", True, "24.000", "6.000", "40.00"),
+    # near full: (2040 - 1650 - 50) / 75 = 4.5333 -> 4.533; B = 5 - 4.533
+    # result (1650 + 4.533x85 + 0.467x10) / 60 = 33.9996 -> 34.00
+    ("near_full", "60", "55", "30", "85", "10", "34", True, "4.533", "0.467", "34.00"),
+    # target equal to the current %: (2400 - 1200 - 300) / 75 = 12
+    ("target_is_current", "60", "30", "40", "85", "10", "40", True, "12.000", "18.000", "40.00"),
+    # pumps passed the other way round (A% < B%): (2400 - 5100) / -75 = 36
+    ("pumps_swapped", "60", "0", "0", "10", "85", "40", True, "36.000", "24.000", "40.00"),
+    # exactly all-A: (5100 - 600) / 75 = 60 = Fill
+    ("all_a_exact", "60", "0", "0", "85", "10", "85", True, "60.000", "0.000", "85.00"),
+    # exactly all-B: (600 - 600) / 75 = 0
+    ("all_b_exact", "60", "0", "0", "85", "10", "10", True, "0.000", "60.000", "10.00"),
+    # half tank, all-A boundary: (300 + 30x85) / 60 = 47.5; A = 2250 / 75 = 30 = Fill
+    ("half_all_a_exact", "60", "30", "10", "85", "10", "47.5", True, "30.000", "0.000", "47.50"),
+    # richer tank diluted with E0: (3000 - 2800) / 85 = 2.35294 -> 2.353
+    # result (2800 + 2.353x85) / 60 = 50.0001 -> 50.00
+    ("dilute_with_e0", "60", "40", "70", "85", "0", "50", True, "2.353", "17.647", "50.00"),
+    # 15 US gal = 56.781 L: 56.781 x 20 / 75 = 15.1416 -> 15.142
+    ("us_gallons", "56.781", "0", "0", "85", "10", "30", True, "15.142", "41.639", "30.00"),
+    # half up at the litre grain (C21): 1000.05 / 100 = 10.0005 -> 10.001 (not 10.000)
+    ("half_up_litres", "50", "0", "0", "100", "0", "20.001", True, "10.001", "39.999", "20.00"),
+    # C07 target above both pumps: A = (5400 - 600) / 75 = 64 > 60 -> all A, 85 %
+    ("above_both", "60", "0", "0", "85", "10", "90", False, "60.000", "0.000", "85.00"),
+    # C07 target below both pumps: A = (300 - 600) / 75 = -4 -> all B, 10 %
+    ("below_both", "60", "0", "0", "85", "10", "5", False, "0.000", "60.000", "10.00"),
+    # C07 tank already too rich: A = (1800 - 4000 - 100) / 75 < 0 -> all B
+    # result (4000 + 10x10) / 60 = 68.333 -> 68.33
+    ("tank_too_rich", "60", "50", "80", "85", "10", "30", False, "0.000", "10.000", "68.33"),
+    # C07 equal pumps reachable: (300 + 30x30) / 60 = 20, all on A
+    ("equal_pumps_reachable", "60", "30", "10", "30", "30", "20", True, "30.000", "0.000", "20.00"),
+    # C07 equal pumps unreachable: still 20 %, all on A
+    (
+        "equal_pumps_unreachable",
+        "60",
+        "30",
+        "10",
+        "30",
+        "30",
+        "25",
+        False,
+        "30.000",
+        "0.000",
+        "20.00",
+    ),
+    # C07 already full, target = current
+    ("full_reachable", "60", "60", "30", "85", "10", "30", True, "0.000", "0.000", "30.00"),
+    # C07 already full, other target
+    ("full_unreachable", "60", "60", "30", "85", "10", "40", False, "0.000", "0.000", "30.00"),
+    # C07 over-full input: no fuel, judged on the current %
+    ("over_full", "60", "61", "30", "85", "10", "30.005", True, "0.000", "0.000", "30.00"),
+]
+
+
+class TestFillToFull:
+    @pytest.mark.parametrize(
+        ("cap", "cur", "cur_pct", "a_pct", "b_pct", "target", "reachable", "a_l", "b_l", "result"),
+        [case[1:] for case in PLAN_CASES],
+        ids=[case[0] for case in PLAN_CASES],
+    )
+    def test_case(
+        self,
+        cap: str,
+        cur: str,
+        cur_pct: str,
+        a_pct: str,
+        b_pct: str,
+        target: str,
+        reachable: bool,
+        a_l: str,
+        b_l: str,
+        result: str,
+    ) -> None:
+        plan = plan_fill_to_full(D(cap), D(cur), D(cur_pct), D(a_pct), D(b_pct), D(target))
+        assert plan.reachable is reachable
+        assert abs(plan.pump_a_l - D(a_l)) <= D("0.001")
+        assert abs(plan.pump_b_l - D(b_l)) <= D("0.001")
+        assert abs(plan.result_pct - D(result)) <= D("0.01")
+        assert plan.closest_pct == plan.result_pct
+        assert plan.pump_a_l >= 0 and plan.pump_b_l >= 0
+        assert plan.pump_a_l + plan.pump_b_l == plan.fill_l
+
+    def test_exact_values_and_grain(self) -> None:
+        plan = plan_fill_to_full(D("60"), D("55"), D("30"), D("85"), D("10"), D("34"))
+        assert (plan.fill_l, plan.pump_a_l, plan.pump_b_l) == (D("5.000"), D("4.533"), D("0.467"))
+        assert plan.result_pct == D("34.00")
+
+    def test_parts_sum_exactly_on_an_awkward_fill(self) -> None:
+        # Fill 37.8541 rounds to 37.854; A rounds on its own; B = Fill - A.
+        plan = plan_fill_to_full(D("45.4249"), D("7.5708"), D("10"), D("83"), D("9"), D("51"))
+        assert plan.fill_l == D("37.854")
+        assert plan.pump_a_l + plan.pump_b_l == plan.fill_l
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ("0", "0", "0", "85", "10", "40"),
+            ("-1", "0", "0", "85", "10", "40"),
+            ("60", "-1", "0", "85", "10", "40"),
+            ("60", "0", "101", "85", "10", "40"),
+            ("60", "0", "0", "-1", "10", "40"),
+            ("60", "0", "0", "85", "100.01", "40"),
+            ("60", "0", "0", "85", "10", "-0.01"),
+        ],
+    )
+    def test_bad_input_raises(self, args: tuple[str, ...]) -> None:
+        with pytest.raises(ValueError):
+            plan_fill_to_full(*(D(a) for a in args))
+
+
+# ---------------------------------------------------------------------------
+# C09/C10 tank ethanol %. Capacity 60 L unless said; hand-computed.
+# ---------------------------------------------------------------------------
+
+CAP = D("60")
+
+
+def _fill(
+    fid: int,
+    day: int,
+    liters: str | None,
+    added: str | None,
+    *,
+    full: bool = True,
+    level: str | None = None,
+    missed: bool = False,
+    at: datetime | None = None,
+    odo: str | None = None,
+) -> TankFill:
+    return TankFill(
+        id=fid,
+        date=date(2026, 6, day),
+        liters=D(liters) if liters is not None else None,
+        is_full_tank=full,
+        added_pct=D(added) if added is not None else None,
+        filled_at=at,
+        odometer_km=D(odo) if odo is not None else None,
+        missed_fillup=missed,
+        tank_level_before_pct=D(level) if level is not None else None,
+    )
+
+
+class TestTankChain:
+    def test_four_fill_sequence(self) -> None:
+        fills = [
+            # 60 L E10 into an empty tank: 10
+            _fill(1, 1, "60", "10", odo="1000"),
+            # 30 L of a 50 % blend onto 30 L at 10: (300 + 1500) / 60 = 30
+            _fill(2, 5, "30", "50", odo="1400"),
+            # partial, gauge 50 % (30 L at 30) + 10 L E85 at 85: (900 + 850) / 40 = 43.75
+            _fill(3, 8, "10", "85", full=False, level="50", odo="1500"),
+            # full, 45 L E10 onto 15 L at 43.75: (656.25 + 450) / 60 = 18.4375 -> 18.44
+            _fill(4, 12, "45", "10", odo="2000"),
+        ]
+        assert tank_ethanol_pcts(fills, CAP) == {
+            1: D("10.00"),
+            2: D("30.00"),
+            3: D("43.75"),
+            4: D("18.44"),
+        }
+
+    def test_input_order_does_not_matter(self) -> None:
+        fills = [_fill(2, 5, "30", "50"), _fill(1, 1, "60", "10")]
+        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: D("30.00")}
+
+    def test_fill_larger_than_capacity_clamps_remaining_at_zero(self) -> None:
+        # 65 L into a nominal 60 L tank: nothing of the old fuel counted.
+        fills = [_fill(1, 1, "30", "85"), _fill(2, 2, "65", "10")]
+        assert tank_ethanol_pcts(fills, CAP)[2] == D("10.00")
+
+    def test_readingless_fill_after_the_last_full_tank_counts(self) -> None:
+        # Fill 3 has no odometer (economy_sequence would drop it); tank % still moves:
+        # 30 L at 30 + 30 L at 70 = 50.
+        fills = [
+            _fill(1, 1, "60", "10", odo="1000"),
+            _fill(2, 5, "30", "50", odo="1400"),
+            _fill(3, 9, "30", "70"),
+        ]
+        assert tank_ethanol_pcts(fills, CAP)[3] == D("50.00")
+
+    def test_same_date_ordered_by_time_not_id(self) -> None:
+        # id 1 at 18:00, id 2 at 08:00 the same day. 08:00 first: 10; then
+        # 30 L at 70 onto 30 L at 10 = 40. By id it would be 70 then 10.
+        fills = [
+            _fill(1, 3, "30", "70", at=datetime(2026, 6, 3, 18, 0)),
+            _fill(2, 3, "60", "10", at=datetime(2026, 6, 3, 8, 0)),
+        ]
+        assert tank_ethanol_pcts(fills, CAP) == {1: D("40.00"), 2: D("10.00")}
+
+    def test_precision_carried_and_rounded_only_at_output(self) -> None:
+        # 20 L at 85 onto 40 L at 10: 35; then 20 L at 0 onto 40 L at 35: 23.333..
+        # then 20 L at 0 onto 40 L at 23.333..: 15.555.. -> 15.56 (rounding the
+        # middle step to 23.33 would give 15.55).
+        fills = [
+            _fill(1, 1, "60", "10"),
+            _fill(2, 2, "20", "85"),
+            _fill(3, 3, "20", "0"),
+            _fill(4, 4, "20", "0"),
+        ]
+        out = tank_ethanol_pcts(fills, CAP)
+        assert out[3] == D("23.33")
+        assert out[4] == D("15.56")
+
+    def test_source_is_not_an_input(self) -> None:
+        # The chain takes only the entered E%; an "assumed" 10 counts like a tester 10.
+        assert "source" not in TankFill.__dataclass_fields__
+
+
+class TestTankChainNullAndRestart:
+    def test_no_capacity_nulls_every_fill(self) -> None:
+        fills = [_fill(1, 1, "60", "10"), _fill(2, 2, "30", "50")]
+        assert tank_ethanol_pcts(fills, None) == {1: None, 2: None}
+        assert tank_ethanol_pcts(fills, D("0")) == {1: None, 2: None}
+
+    def test_missed_fillup_is_null_then_restarts(self) -> None:
+        fills = [
+            _fill(1, 1, "60", "10"),
+            _fill(2, 4, "20", None, missed=True),
+            # restart: 30 L in, the 30 L already there counted at this fill's 50
+            _fill(3, 8, "30", "50"),
+            # carried on normally: 30 L at 10 onto 30 L at 50 = 30
+            _fill(4, 12, "30", "10"),
+        ]
+        assert tank_ethanol_pcts(fills, CAP) == {
+            1: D("10.00"),
+            2: None,
+            3: D("50.00"),
+            4: D("30.00"),
+        }
+
+    def test_no_entered_pct_is_null_then_restarts(self) -> None:
+        fills = [_fill(1, 1, "60", "10"), _fill(2, 4, "30", None), _fill(3, 8, "30", "70")]
+        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: None, 3: D("70.00")}
+
+    def test_partial_without_gauge_is_null_then_restarts(self) -> None:
+        fills = [
+            _fill(1, 1, "60", "10"),
+            _fill(2, 4, "10", "85", full=False),
+            _fill(3, 8, "30", "30"),
+        ]
+        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: None, 3: D("30.00")}
+
+    def test_first_fill_with_fuel_already_in_starts_at_its_own_pct(self) -> None:
+        assert tank_ethanol_pcts([_fill(1, 1, "30", "50")], CAP) == {1: D("50.00")}
+
+    def test_restart_on_a_partial_with_a_gauge(self) -> None:
+        fills = [_fill(1, 1, "20", None), _fill(2, 2, "10", "85", full=False, level="25")]
+        assert tank_ethanol_pcts(fills, CAP) == {1: None, 2: D("85.00")}
+
+    def test_sensor_correction_by_editing_an_earlier_fill(self) -> None:
+        # Owner's sensor says fill 1 was really 20 %, not 10: later values move.
+        before = [_fill(1, 1, "60", "10"), _fill(2, 4, "30", "85")]
+        after = [_fill(1, 1, "60", "20"), _fill(2, 4, "30", "85")]
+        assert tank_ethanol_pcts(before, CAP)[2] == D("47.50")  # (300 + 2550) / 60
+        assert tank_ethanol_pcts(after, CAP)[2] == D("52.50")  # (600 + 2550) / 60
+
+    def test_newest_fill(self) -> None:
+        fills = [_fill(3, 2, "1", "1"), _fill(1, 9, "1", "1"), _fill(2, 9, "1", "1")]
+        newest = newest_tank_fill(fills)
+        assert newest is not None and newest.id == 2
+        assert newest_tank_fill([]) is None
