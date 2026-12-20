@@ -33,6 +33,7 @@ from app.models import (
 )
 from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement
 from app.models.financing import FinancingRecord
+from app.models.fuel_component import FuelRecordComponent
 from app.models.maintenance_rule import MaintenanceRule
 from app.models.recall import Recall
 from app.models.reminder import Reminder
@@ -190,6 +191,7 @@ SECTIONS = [
                 "archived_visible",
                 "location_tracking_enabled",
                 "def_tank_capacity_liters",
+                "fuel_tank_capacity_liters",
                 "oil_viscosity",
                 "oil_capacity_liters",
                 "oil_filter_part_number",
@@ -301,6 +303,7 @@ SECTIONS = [
                 "diesel_grade",
                 "fuel_grade",
                 "is_full_tank",
+                "tank_level_before_pct",
                 "missed_fillup",
                 "is_hauling",
                 "notes",
@@ -317,8 +320,26 @@ SECTIONS = [
             }
         ),
         exclude=_ALWAYS,
-        # The ids are checked against these names on import (R6).
-        portable=frozenset({"station_name", "driver_username"}),
+        # The ids are checked against these names on import (R6); a blend's
+        # pumps nest in the row (C13).
+        portable=frozenset({"station_name", "driver_username", "components"}),
+    ),
+    JsonSection(
+        "fuel_records.components",
+        FuelRecordComponent,
+        keys=frozenset(
+            {
+                "position",
+                "liters",
+                "price_per_unit",
+                "cost",
+                "pump_label",
+                "ethanol_pct",
+                "ethanol_source",
+            }
+        ),
+        # The fuel row is the parent.
+        exclude=frozenset({"id", "fuel_record_id"}),
     ),
     JsonSection(
         "def_records",
@@ -727,6 +748,8 @@ async def seeded(db_session: AsyncSession, test_user) -> str:
         ]
     )
     await db_session.flush()
+    fill = (await db_session.execute(select(FuelRecord).where(FuelRecord.vin == _VIN))).scalar_one()
+    db_session.add(FuelRecordComponent(fuel_record_id=fill.id, position=0, liters=Decimal("1")))
     db_session.add_all(
         [
             ServiceLineItem(visit_id=visit.id, description="x"),

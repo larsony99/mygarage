@@ -124,6 +124,7 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             "Charge Level": "charge_level",
             "Charge Location": "charge_location",
             "Battery SOH (%)": "battery_soh_pct",
+            "Tank Level Before (%)": "tank_level_before_pct",
             "Notes": "notes",
         },
         exclude={
@@ -133,6 +134,8 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             # Internal bookkeeping not meaningful in user-facing exports:
             "created_at",
         },
+        # Derived from the fill-up's components, which the CSV doesn't carry (C13).
+        shared_headers={"Blend Ethanol (%)"},
     ),
     # Service is one row per line item (J6): the visit's columns repeat on each of
     # its rows, so each model's spec names the other's headers as shared.

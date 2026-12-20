@@ -48,7 +48,8 @@ from app.models.vehicle_dtc import VehicleDTC
 from app.schemas.insurance import InsurancePolicyResponse, PolicyVehicleResponse
 from app.services import maintenance_service
 from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles_filter
-from app.services.fuel_service import resolve_station_names
+from app.services.fuel_blend import blend_ethanol_pct
+from app.services.fuel_service import parts_of, resolve_station_names
 from app.services.insurance_service import InsuranceService
 from app.utils.csv_emission import BasisPrice, apply_unit_set, marker_for
 from app.utils.csv_safe import sanitize_csv_row
@@ -141,8 +142,18 @@ limiter = Limiter(key_func=get_remote_address)
 #   fuel on every new fill-up, so a plug-in's petrol could read electric. An
 #   older file's plug-in fill-ups are relabelled on import the way migration
 #   171 relabelled the stored ones; a newer file restores as written.
-CSV_SCHEMA_VERSION = "9"
-JSON_SCHEMA_VERSION = "10"
+# - CSV "10" / JSON "11": fuel blending (migration 172). A JSON fuel row
+#   nests its `components` (one per pump: position, liters, price_per_unit,
+#   gross cost, pump_label, ethanol_pct, ethanol_source) and carries
+#   `tank_level_before_pct`; the vehicle carries `fuel_tank_capacity_liters`.
+#   A v11 import recomputes a blended row's totals from its components the
+#   way the API does. The fuel CSV stays one row per fill-up with the totals
+#   and adds `Blend Ethanol (%)` (derived, never read back) and
+#   `Tank Level Before (%)`; components travel only in the JSON. Station
+#   ethanol readings travel only in the full backup. An older file imports
+#   as before.
+CSV_SCHEMA_VERSION = "10"
+JSON_SCHEMA_VERSION = "11"
 EXPORT_UNITS = "metric"
 
 
@@ -242,6 +253,11 @@ def _json_quantity(value: Decimal | None) -> str | None:
     return format(value, "f") if value is not None else None
 
 
+def _pct_cell(value: Decimal | None) -> str:
+    """A percent to two places, blank when there's none."""
+    return f"{value:.2f}" if value is not None else ""
+
+
 def _json_columns(row: Any, exclude: frozenset[str]) -> dict[str, Any]:
     """Every column of `row` but `exclude`, in model order (R1).
 
@@ -269,6 +285,8 @@ _LINE_ITEM_JSON_EXCLUDE = frozenset(
 )
 #: Every fuel column travels; the station and driver links go with their names.
 _FUEL_JSON_EXCLUDE = _ALWAYS_EXCLUDED
+#: A blended fill-up's pump rows nest in their fuel row, which is the parent.
+_FUEL_COMPONENT_JSON_EXCLUDE = frozenset({"id", "fuel_record_id"})
 #: The fill-up that wrote a synced DEF row is a fuel row on this instance.
 _DEF_JSON_EXCLUDE = _ALWAYS_EXCLUDED | {"origin_fuel_record_id"}
 #: The record that owned the reading here, an id on this instance only; an
@@ -734,6 +752,8 @@ async def export_fuel_records_csv(
         "Charge Level",
         "Charge Location",
         "Battery SOH (%)",
+        "Blend Ethanol (%)",
+        "Tank Level Before (%)",
         "Notes",
     ]
 
@@ -794,6 +814,8 @@ async def export_fuel_records_csv(
                 record.charge_level or "",
                 record.charge_location or "",
                 f"{record.battery_soh_pct:.1f}" if record.battery_soh_pct is not None else "",
+                _pct_cell(blend_ethanol_pct(parts_of(record.components))),
+                _pct_cell(record.tank_level_before_pct),
                 record.notes or "",
             ]
         )
@@ -1752,6 +1774,9 @@ async def export_vehicle_json(
         "fuel_records": [
             {
                 **_json_columns(r, _FUEL_JSON_EXCLUDE),
+                "components": [
+                    _json_columns(c, _FUEL_COMPONENT_JSON_EXCLUDE) for c in r.components
+                ],
                 "station_name": station_names.get(r.id),
                 "driver_username": driver_usernames.get(r.driver_user_id)
                 if r.driver_user_id

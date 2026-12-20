@@ -481,6 +481,9 @@ async def import_fuel_csv(
             soc_start_pct = parse_decimal(row.get("SOC Start (%)", ""))
             soc_end_pct = parse_decimal(row.get("SOC End (%)", ""))
             battery_soh_pct = parse_decimal(row.get("Battery SOH (%)", ""))
+            # CSV v10 (migration 172). "Blend Ethanol (%)" is derived from the
+            # components, which the CSV doesn't carry, so it isn't read back.
+            tank_level_before_pct = parse_decimal(row.get("Tank Level Before (%)", ""))
             charge_level = _in_vocabulary(
                 _blank_to_none((row.get("Charge Level") or "").strip()),
                 "charge_level",
@@ -510,6 +513,7 @@ async def import_fuel_csv(
                 soc_start_pct="SOC Start (%)",
                 soc_end_pct="SOC End (%)",
                 battery_soh_pct="Battery SOH (%)",
+                tank_level_before_pct="Tank Level Before (%)",
                 obc_trip_duration_s="OBC Trip Duration (s)",
             ):
                 _within_api_bounds(
@@ -530,6 +534,7 @@ async def import_fuel_csv(
                     soc_start_pct=soc_start_pct,
                     soc_end_pct=soc_end_pct,
                     battery_soh_pct=battery_soh_pct,
+                    tank_level_before_pct=tank_level_before_pct,
                     obc_trip_duration_s=obc_trip_duration_s,
                 )
 
@@ -628,6 +633,7 @@ async def import_fuel_csv(
                 charge_level=charge_level,
                 charge_location=charge_location,
                 battery_soh_pct=battery_soh_pct,
+                tank_level_before_pct=tank_level_before_pct,
             )
             # A savepoint per row, flushed inside it so the end-of-import sync
             # has the record's id, and a row the database rejects rolls back

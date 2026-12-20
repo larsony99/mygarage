@@ -325,6 +325,18 @@ _FUEL_V8_CUSTOM = (
     "SOC Start (%),SOC End (%),Charge Level,Charge Location,Battery SOH (%),Notes"
 )
 
+# v10 (fuel blending, migration 172): v8's columns plus Octane Scale and Fuel
+# Grade, then `Blend Ethanol (%)` and `Tank Level Before (%)` before Notes.
+_FUEL_V10_METRIC = (
+    "units_version,unit_system,Date,Filled At,Odometer (km),Engine Hours,Volume (L),"
+    "Propane Volume (L),Tank Size (kg),Tank Quantity,kWh,Price Per Unit (L),"
+    "Price Basis,Rebate,Total Cost,Full Tank,Missed Fill-up,Is Hauling,Fuel Type Used,"
+    "Octane,Octane Scale,Diesel Grade,Fuel Grade,Station ID,Station,Driver ID,Driver,"
+    "Payment Method,Trip Type,Outside Temp (c),OBC Economy (l_100km),OBC Avg Speed (kmh),"
+    "OBC Trip Duration (s),SOC Start (%),SOC End (%),Charge Level,Charge Location,"
+    "Battery SOH (%),Blend Ethanol (%),Tank Level Before (%),Notes"
+)
+
 
 # --------------------------------------------------------------------------
 # The matrix. Keys are the naming contract `<pair>-v<N>[-<variant>]`, and are
@@ -986,6 +998,25 @@ CORPUS: Mapping[str, Shape] = {
             "price_per_unit": "2.2047",
             "propane_liters": None,
             "kwh": None,
+        },
+    ),
+    "fuel-v10-metric-blend": Shape(
+        pair="fuel",
+        evidence="feat/fuel-blending (migration 172)",
+        header=_FUEL_V10_METRIC,
+        # A blended fill-up's CSV row: the totals only. Blend Ethanol (%) is
+        # derived from components the CSV doesn't carry, so it isn't read back;
+        # the row lands as a single-fuel fill-up with the totals.
+        row=(
+            "10,metric,2026-04-14,,12000.00,,50.000,,,,,0.8540,per_volume,,42.70,No,No,No,"
+            "e85,,,,,,,,,,,,,,,,,,,,46.00,22.50,"
+        ),
+        expected={
+            "liters": "50.000",
+            "price_per_unit": "0.8540",
+            "cost": "42.70",
+            "tank_level_before_pct": "22.50",
+            "fuel_grade": None,
         },
     ),
 }

@@ -52,13 +52,17 @@ from app.schemas.fuel import (
     CHARGE_LEVEL_VALUES,
     CHARGE_LOCATION_VALUES,
     PRICE_BASIS_VALUES,
+    FuelRecordComponentInput,
     FuelRecordCreate,
     _parse_obc_trip_duration,
     _validate_diesel_grade,
     _validate_fuel_grade,
     _validate_octane,
     _validate_octane_scale,
+    check_components,
 )
+from app.services.fuel_blend import blend_totals
+from app.services.fuel_service import component_rows, parts_of
 from app.utils.csv_units import MASS, PRICE_PER_VOLUME, CsvUnitContext
 from app.utils.fill_fuel_type import settled_fuel_type
 from app.utils.odometer_tolerance import LITRE_STEP
@@ -241,6 +245,7 @@ def _fuel_record_from_json(
     soc_start_pct = _json_decimal(row, "soc_start_pct")
     soc_end_pct = _json_decimal(row, "soc_end_pct")
     battery_soh_pct = _json_decimal(row, "battery_soh_pct")
+    tank_level_before_pct = _json_decimal(row, "tank_level_before_pct")
     cost = _json_decimal(row, "cost")
     rebate = _json_decimal(row, "rebate")
     outside_temp_c = _json_decimal(row, "outside_temp_c")
@@ -259,6 +264,7 @@ def _fuel_record_from_json(
         soc_start_pct=soc_start_pct,
         soc_end_pct=soc_end_pct,
         battery_soh_pct=battery_soh_pct,
+        tank_level_before_pct=tank_level_before_pct,
         cost=cost,
         rebate=rebate,
         price_per_unit=price_per_unit,
@@ -324,6 +330,7 @@ def _fuel_record_from_json(
             _blank_to_none(row.get("charge_location")), "charge_location", CHARGE_LOCATION_VALUES
         ),
         battery_soh_pct=battery_soh_pct,
+        tank_level_before_pct=tank_level_before_pct,
         cost=cost,
         rebate=rebate,
         price_per_unit=price_per_unit,
@@ -348,6 +355,56 @@ def _fuel_record_from_json(
         obc_avg_speed_kmh=obc_avg_speed_kmh,
         obc_trip_duration_s=obc_trip_duration_s,
     )
+
+
+def _apply_json_components(record: FuelRecord, row: Mapping[str, Any]) -> None:
+    """Give a v11 row's blended fill-up its components and recompute its totals.
+
+    The components go through the API's own schema and the same totals code
+    path as a create (C02), so a round trip lands the exported parent values.
+    A row without the key, or with an empty list, is a single-fuel fill-up.
+    """
+    raw = row.get("components")
+    if raw is None or raw == []:
+        return
+    if not isinstance(raw, list):
+        raise _RowError("components must be a list")
+    parsed: list[FuelRecordComponentInput] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise _RowError("each component must be an object")
+        fields = {k: v for k, v in item.items() if k != "position"}
+        try:
+            parsed.append(FuelRecordComponentInput.model_validate(fields))
+        except ValueError:
+            raise _RowError("a component has a value the API refuses") from None
+    # Stored order is the file's order of positions.
+    order = sorted(
+        range(len(raw)),
+        key=lambda i: (
+            raw[i].get("position") if isinstance(raw[i].get("position"), int) else i,
+            i,
+        ),
+    )
+    parsed = [parsed[i] for i in order]
+    try:
+        check_components(
+            parsed,
+            missed_fillup=bool(record.missed_fillup),
+            kwh=record.kwh,
+            propane_liters=record.propane_liters,
+            tank_size_kg=record.tank_size_kg,
+        )
+        totals = blend_totals(parts_of(parsed), record.rebate)
+    except ValueError as e:
+        raise _RowError(str(e)) from None
+    record.liters = totals.liters
+    record.fuel_grade = totals.fuel_grade
+    if totals.priced:
+        record.cost = totals.cost
+        record.price_per_unit = totals.price_per_unit
+        record.price_basis = "per_volume"
+    record.components = component_rows(parsed)
 
 
 def _json_fuel_key(

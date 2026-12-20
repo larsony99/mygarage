@@ -62,6 +62,7 @@ from app.routes.import_data._families import run_family
 from app.routes.import_data._fuel import (
     _DRIVER_KEPT_AS_TEXT,
     _STATION_KEPT_AS_TEXT,
+    _apply_json_components,
     _def_record_from_json,
     _fuel_record_from_json,
     _json_def_key,
@@ -989,6 +990,8 @@ async def _import_fuel_records(run: _ImportRun) -> None:
                 ),
                 settle_for=run.label_fuels,
             )
+            # v11: a blended fill-up's pumps, its totals recomputed from them.
+            _apply_json_components(record, record_data)
             # The links are checked against this instance after the duplicate
             # check; the station's name is the resolved one a v9 export writes.
             station_id = _json_int(record_data, "station_address_book_id")
