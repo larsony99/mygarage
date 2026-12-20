@@ -7,10 +7,12 @@ from pathlib import Path
 import pytest
 
 import app.services.fuel_blend as fuel_blend
+from app.schemas._money import MONEY_MAX, UNIT_PRICE_MAX
 from app.services.fuel_blend import (
     LITERS_STEP,
     Part,
     blend_ethanol_pct,
+    blend_fuel_grade,
     blend_totals,
     component_cost,
     q,
@@ -114,6 +116,62 @@ class TestTotals:
         # 1.00 / 3 L = 0.33333... a litre, rounded to 0.3333
         totals = blend_totals([Part(liters=D("3.000"), cost=D("1.00"))], None)
         assert totals.price_per_unit == D("0.3333")
+
+
+class TestParentBounds:
+    """Computed parent values obey the typed parent's bounds (C02 r2, C13)."""
+
+    def test_litres_at_the_cap_pass(self) -> None:
+        parts = [Part(liters=D("5000.000")), Part(liters=D("4999.999"))]
+        assert blend_totals(parts, None).liters == D("9999.999")
+
+    def test_litres_past_the_cap_raise(self) -> None:
+        parts = [Part(liters=D("5000.000")), Part(liters=D("5000.000"))]
+        with pytest.raises(ValueError, match="more fuel"):
+            blend_totals(parts, None)
+
+    def test_gross_at_money_max_passes(self) -> None:
+        parts = [
+            Part(liters=D("10"), cost=MONEY_MAX - D("1.00")),
+            Part(liters=D("10"), cost=D("1.00")),
+        ]
+        assert blend_totals(parts, None).cost == MONEY_MAX
+
+    def test_gross_past_money_max_raises(self) -> None:
+        big = Part(liters=D("10"), cost=MONEY_MAX)
+        with pytest.raises(ValueError, match="more money"):
+            blend_totals([big, big], None)
+
+    def test_gross_past_money_max_raises_even_when_a_rebate_nets_it_under(self) -> None:
+        big = Part(liters=D("10"), cost=MONEY_MAX)
+        with pytest.raises(ValueError, match="more money"):
+            blend_totals([big, big], MONEY_MAX)
+
+    def test_computed_gross_from_price_past_money_max_raises(self) -> None:
+        part = Part(liters=D("9999.999"), price_per_unit=UNIT_PRICE_MAX)
+        with pytest.raises(ValueError, match="more money"):
+            blend_totals([part], None)
+
+    def test_price_past_unit_price_max_raises(self) -> None:
+        # 1,000,000,000.00 / 0.001 L is far past UNIT_PRICE_MAX a litre.
+        part = Part(liters=D("0.001"), cost=D("1000000000.00"))
+        with pytest.raises(ValueError, match="price per litre"):
+            blend_totals([part], None)
+
+
+class TestGradeAndFuelType:
+    """The label grade only lands on a petrol-family `fuel_type_used` (C02)."""
+
+    PARTS = [Part(liters=D("10"), pump_label="E10"), Part(liters=D("5"), pump_label="E10")]
+
+    @pytest.mark.parametrize("fuel_type", [None, "gasoline", "hybrid", "plugin_hybrid", "e85"])
+    def test_petrol_family_keeps_the_grade(self, fuel_type: str | None) -> None:
+        assert blend_totals(self.PARTS, None, fuel_type).fuel_grade == "E10"
+
+    @pytest.mark.parametrize("fuel_type", ["diesel", "propane_lpg", "cng", "hydrogen", "electric"])
+    def test_other_fuels_get_no_petrol_grade(self, fuel_type: str) -> None:
+        assert blend_totals(self.PARTS, None, fuel_type).fuel_grade is None
+        assert blend_fuel_grade(self.PARTS, fuel_type) is None
 
 
 class TestGrade:

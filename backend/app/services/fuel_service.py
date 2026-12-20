@@ -157,16 +157,18 @@ def apply_blend_totals(
     values: dict[str, object],
     components: Sequence[Part],
     rebate: Decimal | None,
+    fuel_type_used: str | None,
 ) -> None:
     """Write a blended fill-up's computed parent fields into `values` (C02).
 
-    `liters` and `fuel_grade` always come from the components; `cost`,
-    `price_per_unit` and `price_basis` only when every component is priced,
-    else the typed ones stay. Raises HTTPException 422 for a rebate past the
-    gross or a mix of priced and unpriced components.
+    `liters` and `fuel_grade` always come from the components (no petrol
+    grade on another `fuel_type_used`); `cost`, `price_per_unit` and
+    `price_basis` only when every component is priced, else the typed ones
+    stay. Raises HTTPException 422 for a rebate past the gross, a mix of
+    priced and unpriced components, or a total past the parent's bounds.
     """
     try:
-        totals = blend_totals(components, rebate)
+        totals = blend_totals(components, rebate, fuel_type_used)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     values["liters"] = totals.liters
@@ -1030,7 +1032,12 @@ class FuelRecordService:
             record_dict.pop("components", None)
             components_in = record_data.components or []
             if components_in:
-                apply_blend_totals(record_dict, parts_of(components_in), record_data.rebate)
+                apply_blend_totals(
+                    record_dict,
+                    parts_of(components_in),
+                    record_data.rebate,
+                    record_data.fuel_type_used,
+                )
             # Before the station resolve, which can add an address book row.
             await self._ensure_driver_exists(record_dict.get("driver_user_id"))
 
@@ -1227,7 +1234,12 @@ class FuelRecordService:
                     )
                 except ValueError as e:
                     raise HTTPException(status_code=422, detail=str(e))
-                apply_blend_totals(update_data, blend, update_data.get("rebate", record.rebate))
+                apply_blend_totals(
+                    update_data,
+                    blend,
+                    update_data.get("rebate", record.rebate),
+                    update_data.get("fuel_type_used", record.fuel_type_used),
+                )
             # Only a changed driver is checked, so a fill-up keeps its driver
             # through an unrelated edit (S13).
             if (

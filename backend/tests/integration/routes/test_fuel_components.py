@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.constants.fuel import ETHANOL_PUMP_LABELS
 from app.models.fuel_component import FuelRecordComponent
 from app.models.vehicle import Vehicle
+from app.schemas._money import MONEY_MAX
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -519,6 +520,77 @@ class TestEdit:
         r = await client.delete(f"/api/vehicles/{vin}", headers=auth_headers)
         assert r.status_code in (200, 204), r.text
         assert await _component_rows(db_session, record["id"]) == 0
+
+    async def test_replacing_past_the_parent_bounds_is_422_and_atomic(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        own_vehicle: Vehicle,
+        db_session: AsyncSession,
+    ) -> None:
+        """The edit path holds the computed totals to the typed parent's bounds (C02 r2)."""
+        vin = own_vehicle.vin
+        record = await self._blend(client, auth_headers, vin)
+        too_much_fuel = [{"liters": "6000.000", "cost": "1.00"}] * 2
+        too_much_money = [{"liters": "10.000", "cost": str(MONEY_MAX)}] * 2
+        too_dear = [{"liters": "0.001", "cost": "1000000000.00"}]
+        for components in (too_much_fuel, too_much_money, too_dear):
+            r = await client.put(
+                _url(vin, record["id"]), headers=auth_headers, json={"components": components}
+            )
+            assert r.status_code == 422, r.text
+        got = (await client.get(_url(vin, record["id"]), headers=auth_headers)).json()
+        assert got["components"] == record["components"]
+        assert _d(got["liters"]) == Decimal("50.000")
+        assert _d(got["cost"]) == Decimal("42.70")
+        assert await _component_rows(db_session, record["id"]) == 2
+
+
+class TestGradeOnOtherFuels:
+    """A pump label's petrol grade never lands on another fuel_type_used (C02)."""
+
+    async def test_diesel_fill_with_e10_labels_keeps_no_grade(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        r = await _create(
+            client,
+            auth_headers,
+            own_vehicle.vin,
+            components=[E10, {**E10, "liters": "5.000"}],
+            fuel_type_used="diesel",
+            fuel_grade="B7",
+        )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert body["fuel_type_used"] == "diesel"
+        assert body["fuel_grade"] is None
+
+    async def test_gasoline_fill_with_e10_labels_keeps_the_grade(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        r = await _create(
+            client,
+            auth_headers,
+            own_vehicle.vin,
+            components=[E10, {**E10, "liters": "5.000"}],
+            fuel_type_used="gasoline",
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["fuel_grade"] == "E10"
+
+    async def test_editing_to_diesel_clears_the_label_grade(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        r = await _create(client, auth_headers, vin, components=[E10, {**E10, "liters": "5.000"}])
+        assert r.status_code == 201, r.text
+        assert r.json()["fuel_grade"] == "E10"
+        r = await client.put(
+            _url(vin, r.json()["id"]), headers=auth_headers, json={"fuel_type_used": "diesel"}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["fuel_type_used"] == "diesel"
+        assert r.json()["fuel_grade"] is None
 
 
 async def _second_vehicle(db: AsyncSession, owner_id: int) -> Vehicle:

@@ -395,7 +395,7 @@ def _apply_json_components(record: FuelRecord, row: Mapping[str, Any]) -> None:
             propane_liters=record.propane_liters,
             tank_size_kg=record.tank_size_kg,
         )
-        totals = blend_totals(parts_of(parsed), record.rebate)
+        totals = blend_totals(parts_of(parsed), record.rebate, record.fuel_type_used)
     except ValueError as e:
         raise _RowError(str(e)) from None
     record.liters = totals.liters

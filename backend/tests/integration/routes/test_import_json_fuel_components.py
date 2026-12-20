@@ -225,6 +225,10 @@ async def test_v11_import_recomputes_the_totals(
         [{"liters": "5", "pump_label": "E50"}],
         [{**E85}, {"liters": "5"}],
         "not a list",
+        # Computed totals past the typed parent's bounds (C02 r2).
+        [{"liters": "6000.000"}, {"liters": "6000.000"}],
+        [{"liters": "10", "cost": "9999999999.99"}, {"liters": "10", "cost": "9999999999.99"}],
+        [{"liters": "0.001", "cost": "1000000000.00"}],
     ],
 )
 async def test_v11_bad_components_fail_the_row(

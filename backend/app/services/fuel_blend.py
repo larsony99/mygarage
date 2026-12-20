@@ -11,7 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.constants.fuel import PUMP_LABEL_FUEL_GRADES
+from app.constants.fuel import GRADES_FOR_FUEL_TYPE, PUMP_LABEL_FUEL_GRADES
+from app.schemas._money import MONEY_MAX, UNIT_PRICE_MAX
 
 LITERS_STEP = Decimal("0.001")
 MONEY_STEP = Decimal("0.01")
@@ -20,6 +21,23 @@ PCT_STEP = Decimal("0.01")
 
 REBATE_OVER_GROSS = "The rebate can't be more than what the pumps charged"
 MIXED_PRICING = "Give every component a price or cost, or none of them"
+LITERS_OVER_CAP = "The components add up to more fuel than one fill-up can hold"
+COST_OVER_CAP = "The components add up to more money than one fill-up can cost"
+PRICE_OVER_CAP = "The components work out to a price per litre past what a fill-up can store"
+
+#: The typed parent's `liters` bound (FuelRecordCreate). A computed total past
+#: it, or past MONEY_MAX / UNIT_PRICE_MAX, couldn't be typed, stored on every
+#: database or imported back from the app's own export (C02, C13).
+PARENT_LITERS_MAX = Decimal("9999.999")
+
+#: The fuel types a pump label's grade belongs to: those whose grades include
+#: one the labels map to (petrol, the hybrids, flex E85). On any other
+#: `fuel_type_used`, e.g. diesel, the labels name no grade of that fuel.
+LABEL_GRADE_FUEL_TYPES: frozenset[str] = frozenset(
+    fuel_type.value
+    for fuel_type, grades in GRADES_FOR_FUEL_TYPE.items()
+    if set(grades) & set(PUMP_LABEL_FUEL_GRADES.values())
+)
 
 
 def q(value: Decimal, step: Decimal) -> Decimal:
@@ -78,16 +96,36 @@ def shared_fuel_grade(components: Sequence[Part]) -> str | None:
     return grade.value if grade is not None else None
 
 
-def blend_totals(components: Sequence[Part], rebate: Decimal | None) -> BlendTotals:
+def blend_fuel_grade(components: Sequence[Part], fuel_type_used: str | None) -> str | None:
+    """The parent grade: the shared label grade, unless the fill is another fuel.
+
+    A `fuel_type_used` outside LABEL_GRADE_FUEL_TYPES (diesel, LPG, ...) gets
+    no petrol grade, so a diesel fill with E10-labelled components stores NULL
+    and its `fuel_type_used` stays as sent (C02).
+    """
+    if fuel_type_used is not None and fuel_type_used not in LABEL_GRADE_FUEL_TYPES:
+        return None
+    return shared_fuel_grade(components)
+
+
+def blend_totals(
+    components: Sequence[Part],
+    rebate: Decimal | None,
+    fuel_type_used: str | None = None,
+) -> BlendTotals:
     """The parent totals for a non-empty component list.
 
     Raises ValueError when the rebate is more than the gross of a priced
-    blend, or when some components are priced and some aren't.
+    blend, when some components are priced and some aren't, or when a
+    computed total passes a typed parent's bound (litres, MONEY_MAX,
+    UNIT_PRICE_MAX).
     """
     if not components:
         raise ValueError("A blend needs at least one component")
     liters = q(sum((Decimal(c.liters) for c in components), Decimal(0)), LITERS_STEP)
-    grade = shared_fuel_grade(components)
+    if liters > PARENT_LITERS_MAX:
+        raise ValueError(LITERS_OVER_CAP)
+    grade = blend_fuel_grade(components, fuel_type_used)
     priced = [is_priced(c) for c in components]
     if not any(priced):
         return BlendTotals(liters, False, None, None, grade)
@@ -95,11 +133,15 @@ def blend_totals(components: Sequence[Part], rebate: Decimal | None) -> BlendTot
         raise ValueError(MIXED_PRICING)
     costs = [component_cost(c) for c in components]
     gross = sum((cost for cost in costs if cost is not None), Decimal(0))
+    if gross > MONEY_MAX:
+        raise ValueError(COST_OVER_CAP)
     rebate_value = Decimal(rebate) if rebate is not None else Decimal(0)
     if rebate_value > gross:
         raise ValueError(REBATE_OVER_GROSS)
     cost = q(gross - rebate_value, MONEY_STEP)
     price = q(gross / liters, PRICE_STEP) if liters > 0 else None
+    if price is not None and price > UNIT_PRICE_MAX:
+        raise ValueError(PRICE_OVER_CAP)
     return BlendTotals(liters, True, cost, price, grade)
 
 
