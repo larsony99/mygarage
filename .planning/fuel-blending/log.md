@@ -22,3 +22,8 @@ Task C: backend tests do not run natively on this Mac: pytest segfaults importin
 pymupdf/_mupdf.so under Homebrew Python 3.15.2; Docker daemon not running. Use the
 docker-compose.test.yml stack or a Linux host. No implementation code; feat/fuel-blending
 not touched.
+
+## [2026-12-20] Evaluator r1: contract review
+Map vs upstream/main 8b8bddf8: 36 CONFIRMED, 3 WRONG (line refs, test count, economy_sequence unfit for tank order), 5 omissions (no E0/E15, CSV corpus, parity/INDEX/pre-state migration tests, tripwire, shared CSV version).
+Contract edited: 2 BLOCKER + 9 MAJOR fixed; C05 real downgrade replaced by additive-only + old-image + backup rollback; C20-C24 added; open decisions kept at 3, #2 sharpened.
+Verdict APPROVE for implementation once Isaac answers or accepts the 3 defaults (eval-r1.md).

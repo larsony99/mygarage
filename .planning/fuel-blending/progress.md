@@ -6,7 +6,7 @@
 - [ ] Daily rebase job
 - [x] Phase 1 code map (map.md, generator r1, 2026-12-20)
 - [ ] Phase 2 negotiated contract + Isaac sign-off
-  - contract.md: generator draft r1, awaiting evaluator
+  - contract.md: generator draft r1, evaluator r1 edited (eval-r1.md, verdict APPROVE)
   - 3 open decisions for Isaac listed in contract.md
 - [ ] Phase 3 build / evaluate rounds
 - [ ] Phase 4 deploy + data migration
