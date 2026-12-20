@@ -20,6 +20,7 @@ The legacy free-text `fuel_type` alias was retired by migration 089;
 validated against `FuelTypeEnum`.
 """
 
+from collections.abc import Sequence
 from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
@@ -35,12 +36,17 @@ from pydantic import (
 )
 
 from app.constants.fuel import (
+    ETHANOL_PUMP_LABELS,
+    ETHANOL_SOURCES,
     FUEL_GRADE_VALUES,
     FUEL_TYPE_VALUES,
+    MAX_FUEL_COMPONENTS,
     PAYMENT_METHOD_VALUES,
     TRIP_TYPE_VALUES,
+    UNKNOWN_ETHANOL_SOURCE,
     UNKNOWN_FUEL_TYPE,
     UNKNOWN_PAYMENT_METHOD,
+    UNKNOWN_PUMP_LABEL,
     UNKNOWN_TRIP_TYPE,
 )
 from app.schemas._figures import to_stored_tenth
@@ -142,6 +148,131 @@ def _validate_fuel_grade(v: str | None) -> str | None:
     if cleaned not in FUEL_GRADE_VALUES:
         raise ValueError("That fuel grade isn't one the app knows")
     return cleaned
+
+
+def validate_pump_label(v: str | None) -> str | None:
+    """An ETHANOL_PUMP_LABELS value (E0, E10, E85…), case-insensitive; blank clears.
+
+    Module-level so the station-reading schema and the importers run the same check.
+    """
+    if v is None:
+        return None
+    cleaned = v.strip().upper()
+    if not cleaned:
+        return None
+    if cleaned not in ETHANOL_PUMP_LABELS:
+        raise ValueError(UNKNOWN_PUMP_LABEL)
+    return cleaned
+
+
+def validate_ethanol_source(v: str | None) -> str | None:
+    """'tester' | 'label' | 'assumed', case-insensitive; blank clears."""
+    if v is None:
+        return None
+    cleaned = v.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned not in ETHANOL_SOURCES:
+        raise ValueError(UNKNOWN_ETHANOL_SOURCE)
+    return cleaned
+
+
+COMPONENTS_NOT_ON_MISSED = "A missed fill-up can't be split into pumps"
+COMPONENTS_NOT_WITH_OTHER_FUELS = (
+    "Only a liquid fill-up can be split into pumps, not kWh or propane"
+)
+SOURCE_NEEDS_PCT = "Give the ethanol percent the source is for"
+PCT_NEEDS_SOURCE = "Say where the ethanol percent came from: tester, label or assumed"
+
+
+class FuelRecordComponentInput(BaseModel):
+    """One pump's fuel in a blended fill-up (metric canonical: litres, per litre)."""
+
+    liters: Decimal = Field(
+        ..., description="Fuel from this pump in liters", gt=0, le=9999.999, decimal_places=3
+    )
+    price_per_unit: OptionalUnitPrice = Field(
+        default=None, description="This pump's price per liter"
+    )
+    cost: OptionalMoney = Field(
+        default=None, description="What this pump charged, before the fill-up's rebate"
+    )
+    pump_label: str | None = Field(
+        default=None,
+        description=f"The pump's label, one of {ETHANOL_PUMP_LABELS}",
+        max_length=10,
+    )
+    ethanol_pct: Decimal | None = Field(
+        default=None, description="Ethanol percent by volume, 0-100", ge=0, le=100, decimal_places=2
+    )
+    ethanol_source: str | None = Field(
+        default=None,
+        description=f"Where ethanol_pct came from, one of {ETHANOL_SOURCES}",
+        max_length=10,
+    )
+
+    @field_validator("pump_label")
+    @classmethod
+    def _check_pump_label(cls, v: str | None) -> str | None:
+        return validate_pump_label(v)
+
+    @field_validator("ethanol_source")
+    @classmethod
+    def _check_ethanol_source(cls, v: str | None) -> str | None:
+        return validate_ethanol_source(v)
+
+    @model_validator(mode="after")
+    def _source_goes_with_pct(self) -> FuelRecordComponentInput:
+        if self.ethanol_source is not None and self.ethanol_pct is None:
+            raise ValueError(SOURCE_NEEDS_PCT)
+        if self.ethanol_pct is not None and self.ethanol_source is None:
+            raise ValueError(PCT_NEEDS_SOURCE)
+        return self
+
+
+class FuelRecordComponentResponse(BaseModel):
+    """One pump's fuel in a blended fill-up, as stored."""
+
+    id: int
+    position: int
+    liters: Decimal = Field(description="Fuel from this pump in liters")
+    price_per_unit: Decimal | None = Field(default=None, description="This pump's price per liter")
+    cost: Decimal | None = Field(
+        default=None, description="What this pump charged, before the fill-up's rebate"
+    )
+    pump_label: str | None = Field(default=None, description="The pump's label")
+    ethanol_pct: Decimal | None = Field(
+        default=None, description="Ethanol percent by volume, 0-100"
+    )
+    ethanol_source: str | None = Field(
+        default=None, description="Where ethanol_pct came from: tester, label or assumed"
+    )
+
+    model_config = {"from_attributes": True}
+
+
+def check_components(
+    components: Sequence[object],
+    *,
+    missed_fillup: bool,
+    kwh: object,
+    propane_liters: object,
+    tank_size_kg: object,
+) -> None:
+    """Raise ValueError when a fill-up can't carry these components.
+
+    Shared by create and update (which checks the merged record). The count,
+    each component's own fields and the priced-or-not rule are checked
+    elsewhere: the first two by the schema, the last by `fuel_blend.blend_totals`.
+    """
+    if not components:
+        return
+    if len(components) > MAX_FUEL_COMPONENTS:
+        raise ValueError("A fill-up takes at most ten components")
+    if missed_fillup:
+        raise ValueError(COMPONENTS_NOT_ON_MISSED)
+    if kwh is not None or propane_liters is not None or tank_size_kg is not None:
+        raise ValueError(COMPONENTS_NOT_WITH_OTHER_FUELS)
 
 
 #: 10,000 hours, past any trip timer an OBC shows and well inside the int4 column
@@ -359,6 +490,13 @@ class FuelRecordBase(BaseModel):
         max_length=10,
     )
     is_full_tank: bool = Field(default=True, description="Full tank fill-up")
+    tank_level_before_pct: Decimal | None = Field(
+        default=None,
+        description="Fuel gauge before filling, 0-100 %; only a partial fill-up needs it",
+        ge=0,
+        le=100,
+        decimal_places=2,
+    )
     missed_fillup: bool = Field(default=False, description="Skipped recording a fill-up")
     is_hauling: bool = Field(
         default=False, description="Vehicle was towing/hauling during this fuel cycle"
@@ -453,6 +591,15 @@ class FuelRecordCreate(FuelRecordBase):
             "address_book entry is created. Ignored if station_address_book_id is set."
         ),
     )
+    components: list[FuelRecordComponentInput] | None = Field(
+        default=None,
+        description=(
+            "A blended fill-up's pumps, 1 to 10. When given, the server computes "
+            "liters, and cost/price_per_unit when every pump is priced, from them; "
+            "the parent values sent are overwritten."
+        ),
+        max_length=MAX_FUEL_COMPONENTS,
+    )
 
     @field_validator("fuel_type_used")
     @classmethod
@@ -522,6 +669,21 @@ class FuelRecordCreate(FuelRecordBase):
         """A scale only means something next to the number it qualifies."""
         if self.octane is None:
             self.octane_scale = None
+        return self
+
+    @model_validator(mode="after")
+    def _components_fit_the_fill(self) -> FuelRecordCreate:
+        """Components only on a liquid, non-missed fill; their sum is the volume."""
+        if self.components:
+            check_components(
+                self.components,
+                missed_fillup=self.missed_fillup,
+                kwh=self.kwh,
+                propane_liters=self.propane_liters,
+                tank_size_kg=self.tank_size_kg,
+            )
+            # The service computes the stored total the same way (C02).
+            self.liters = sum((c.liters for c in self.components), Decimal(0))
         return self
 
     @model_validator(mode="after")
@@ -661,6 +823,21 @@ class FuelRecordUpdate(BaseModel):
         max_length=10,
     )
     is_full_tank: bool | None = Field(default=None, description="Full tank fill-up")
+    tank_level_before_pct: Decimal | None = Field(
+        default=None,
+        description="Fuel gauge before filling, 0-100 %; only a partial fill-up needs it",
+        ge=0,
+        le=100,
+        decimal_places=2,
+    )
+    components: list[FuelRecordComponentInput] | None = Field(
+        default=None,
+        description=(
+            "Omit to keep the stored pumps; a non-empty list replaces them and "
+            "recomputes the totals; [] removes them and keeps the totals."
+        ),
+        max_length=MAX_FUEL_COMPONENTS,
+    )
     missed_fillup: bool | None = Field(default=None, description="Skipped recording a fill-up")
     is_hauling: bool | None = Field(
         default=None, description="Vehicle was towing/hauling during this fuel cycle"
@@ -693,7 +870,7 @@ class FuelRecordUpdate(BaseModel):
     obc_trip_duration_s: int | None = Field(default=None, ge=0, le=OBC_TRIP_DURATION_MAX_S)
 
     # NOT NULL columns: omitted keeps the stored value, null is a 422.
-    _no_null = reject_null("date", "is_full_tank", "is_hauling", "missed_fillup")
+    _no_null = reject_null("date", "is_full_tank", "is_hauling", "missed_fillup", "components")
 
     @field_validator("obc_trip_duration_s", mode="before")
     @classmethod
@@ -893,6 +1070,21 @@ class FuelRecordResponse(FuelRecordBase):
     )
     attachment_count: int = Field(
         default=0, description="How many receipts or other files are attached to this fill-up"
+    )
+    tank_level_before_pct: Decimal | None = Field(
+        default=None,
+        description="Fuel gauge before filling, 0-100 %; only a partial fill-up needs it",
+    )
+    components: list[FuelRecordComponentResponse] = Field(
+        default_factory=list,
+        description="A blended fill-up's pumps in order; empty for a single-fuel fill-up",
+    )
+    blend_ethanol_pct: Decimal | None = Field(
+        default=None,
+        description=(
+            "Volume-weighted ethanol percent of the fill-up's pumps; null without "
+            "components or when any pump's percent is unknown"
+        ),
     )
 
     model_config = {

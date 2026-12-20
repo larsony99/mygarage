@@ -275,6 +275,13 @@ class VehicleBase(BaseModel):
     def_tank_capacity_liters: Decimal | None = Field(
         default=None, description="DEF tank capacity in liters", ge=0, le=9999.99
     )
+    fuel_tank_capacity_liters: Decimal | None = Field(
+        default=None,
+        description="Fuel tank capacity in liters, for ethanol blending",
+        gt=0,
+        le=2000,
+        decimal_places=2,
+    )
     # Structured maintenance specs (oil / torque / fluids)
     oil_viscosity: str | None = Field(
         default=None, description="Engine oil viscosity grade (e.g. 5W-30)", max_length=30
@@ -570,6 +577,9 @@ class VehicleResponse(VehicleBase):
     sold_price: Decimal | None = Field(default=None, description="Sale price")
     def_tank_capacity_liters: Decimal | None = Field(
         default=None, description="DEF tank capacity in liters"
+    )
+    fuel_tank_capacity_liters: Decimal | None = Field(
+        default=None, description="Fuel tank capacity in liters, for ethanol blending"
     )
     oil_capacity_liters: Decimal | None = Field(
         default=None, description="Engine oil capacity in liters (with filter)"

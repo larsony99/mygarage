@@ -11952,6 +11952,82 @@ export interface components {
             source: string;
         };
         /**
+         * FuelRecordComponentInput
+         * @description One pump's fuel in a blended fill-up (metric canonical: litres, per litre).
+         */
+        FuelRecordComponentInput: {
+            /**
+             * Cost
+             * @description What this pump charged, before the fill-up's rebate
+             */
+            cost?: number | string | null;
+            /**
+             * Ethanol Pct
+             * @description Ethanol percent by volume, 0-100
+             */
+            ethanol_pct?: number | string | null;
+            /**
+             * Ethanol Source
+             * @description Where ethanol_pct came from, one of ('tester', 'label', 'assumed')
+             */
+            ethanol_source?: string | null;
+            /**
+             * Liters
+             * @description Fuel from this pump in liters
+             */
+            liters: number | string;
+            /**
+             * Price Per Unit
+             * @description This pump's price per liter
+             */
+            price_per_unit?: number | string | null;
+            /**
+             * Pump Label
+             * @description The pump's label, one of ('E0', 'E5', 'E10', 'E15', 'E85', 'OTHER')
+             */
+            pump_label?: string | null;
+        };
+        /**
+         * FuelRecordComponentResponse
+         * @description One pump's fuel in a blended fill-up, as stored.
+         */
+        FuelRecordComponentResponse: {
+            /**
+             * Cost
+             * @description What this pump charged, before the fill-up's rebate
+             */
+            cost?: string | null;
+            /**
+             * Ethanol Pct
+             * @description Ethanol percent by volume, 0-100
+             */
+            ethanol_pct?: string | null;
+            /**
+             * Ethanol Source
+             * @description Where ethanol_pct came from: tester, label or assumed
+             */
+            ethanol_source?: string | null;
+            /** Id */
+            id: number;
+            /**
+             * Liters
+             * @description Fuel from this pump in liters
+             */
+            liters: string;
+            /** Position */
+            position: number;
+            /**
+             * Price Per Unit
+             * @description This pump's price per liter
+             */
+            price_per_unit?: string | null;
+            /**
+             * Pump Label
+             * @description The pump's label
+             */
+            pump_label?: string | null;
+        };
+        /**
          * FuelRecordCreate
          * @description Schema for creating a new fuel record.
          * @example {
@@ -11982,6 +12058,11 @@ export interface components {
              * @description Charge location: home / public
              */
             charge_location?: string | null;
+            /**
+             * Components
+             * @description A blended fill-up's pumps, 1 to 10. When given, the server computes liters, and cost/price_per_unit when every pump is priced, from them; the parent values sent are overwritten.
+             */
+            components?: components["schemas"]["FuelRecordComponentInput"][] | null;
             /**
              * Cost
              * @description Total cost, net of any rebate
@@ -12153,6 +12234,11 @@ export interface components {
              */
             station_name_freetext?: string | null;
             /**
+             * Tank Level Before Pct
+             * @description Fuel gauge before filling, 0-100 %; only a partial fill-up needs it
+             */
+            tank_level_before_pct?: number | string | null;
+            /**
              * Tank Quantity
              * @description Number of propane tanks
              */
@@ -12247,6 +12333,11 @@ export interface components {
              */
             battery_soh_pct?: string | null;
             /**
+             * Blend Ethanol Pct
+             * @description Volume-weighted ethanol percent of the fill-up's pumps; null without components or when any pump's percent is unknown
+             */
+            blend_ethanol_pct?: string | null;
+            /**
              * Charge Level
              * @description Charger level: L1 / L2 / DCFC
              */
@@ -12256,6 +12347,11 @@ export interface components {
              * @description Charge location: home / public
              */
             charge_location?: string | null;
+            /**
+             * Components
+             * @description A blended fill-up's pumps in order; empty for a single-fuel fill-up
+             */
+            components?: components["schemas"]["FuelRecordComponentResponse"][];
             /**
              * Cost
              * @description Total cost, net of any rebate
@@ -12438,6 +12534,11 @@ export interface components {
              */
             station_name_freetext?: string | null;
             /**
+             * Tank Level Before Pct
+             * @description Fuel gauge before filling, 0-100 %; only a partial fill-up needs it
+             */
+            tank_level_before_pct?: string | null;
+            /**
              * Tank Quantity
              * @description Number of propane tanks
              */
@@ -12470,6 +12571,11 @@ export interface components {
             charge_level?: string | null;
             /** Charge Location */
             charge_location?: string | null;
+            /**
+             * Components
+             * @description Omit to keep the stored pumps; a non-empty list replaces them and recomputes the totals; [] removes them and keeps the totals.
+             */
+            components?: components["schemas"]["FuelRecordComponentInput"][] | null;
             /**
              * Cost
              * @description Total cost, net of any rebate
@@ -12599,6 +12705,11 @@ export interface components {
             station_address_book_id?: number | null;
             /** Station Name Freetext */
             station_name_freetext?: string | null;
+            /**
+             * Tank Level Before Pct
+             * @description Fuel gauge before filling, 0-100 %; only a partial fill-up needs it
+             */
+            tank_level_before_pct?: number | string | null;
             /**
              * Tank Quantity
              * @description Number of propane tanks
@@ -21134,6 +21245,11 @@ export interface components {
              */
             fuel_filter_part_number?: string | null;
             /**
+             * Fuel Tank Capacity Liters
+             * @description Fuel tank capacity in liters, for ethanol blending
+             */
+            fuel_tank_capacity_liters?: number | string | null;
+            /**
              * Fuel Type
              * @description Fuel type (primary capability)
              */
@@ -21750,6 +21866,11 @@ export interface components {
              */
             fuel_filter_part_number?: string | null;
             /**
+             * Fuel Tank Capacity Liters
+             * @description Fuel tank capacity in liters, for ethanol blending
+             */
+            fuel_tank_capacity_liters?: string | null;
+            /**
              * Fuel Type
              * @description Fuel type (primary capability)
              */
@@ -22309,6 +22430,11 @@ export interface components {
              * @description Fuel filter part number
              */
             fuel_filter_part_number?: string | null;
+            /**
+             * Fuel Tank Capacity Liters
+             * @description Fuel tank capacity in liters, for ethanol blending
+             */
+            fuel_tank_capacity_liters?: number | string | null;
             /**
              * Fuel Type
              * @description Fuel type (primary capability)

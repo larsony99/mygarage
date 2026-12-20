@@ -8759,6 +8759,192 @@
         "title": "FuelReceiptParseResponse",
         "type": "object"
       },
+      "FuelRecordComponentInput": {
+        "description": "One pump's fuel in a blended fill-up (metric canonical: litres, per litre).",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "maximum": 9999999999.99,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What this pump charged, before the fill-up's rebate",
+            "title": "Cost"
+          },
+          "ethanol_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ethanol percent by volume, 0-100",
+            "title": "Ethanol Pct"
+          },
+          "ethanol_source": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where ethanol_pct came from, one of ('tester', 'label', 'assumed')",
+            "title": "Ethanol Source"
+          },
+          "liters": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9999.999,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Fuel from this pump in liters",
+            "title": "Liters"
+          },
+          "price_per_unit": {
+            "anyOf": [
+              {
+                "maximum": 999999999.9999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This pump's price per liter",
+            "title": "Price Per Unit"
+          },
+          "pump_label": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pump's label, one of ('E0', 'E5', 'E10', 'E15', 'E85', 'OTHER')",
+            "title": "Pump Label"
+          }
+        },
+        "required": [
+          "liters"
+        ],
+        "title": "FuelRecordComponentInput",
+        "type": "object"
+      },
+      "FuelRecordComponentResponse": {
+        "description": "One pump's fuel in a blended fill-up, as stored.",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What this pump charged, before the fill-up's rebate",
+            "title": "Cost"
+          },
+          "ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ethanol percent by volume, 0-100",
+            "title": "Ethanol Pct"
+          },
+          "ethanol_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where ethanol_pct came from: tester, label or assumed",
+            "title": "Ethanol Source"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "liters": {
+            "description": "Fuel from this pump in liters",
+            "title": "Liters",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "price_per_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This pump's price per liter",
+            "title": "Price Per Unit"
+          },
+          "pump_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pump's label",
+            "title": "Pump Label"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "liters"
+        ],
+        "title": "FuelRecordComponentResponse",
+        "type": "object"
+      },
       "FuelRecordCreate": {
         "description": "Schema for creating a new fuel record.",
         "examples": [
@@ -8817,6 +9003,22 @@
             ],
             "description": "Charge location: home / public",
             "title": "Charge Location"
+          },
+          "components": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FuelRecordComponentInput"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A blended fill-up's pumps, 1 to 10. When given, the server computes liters, and cost/price_per_unit when every pump is priced, from them; the parent values sent are overwritten.",
+            "title": "Components"
           },
           "cost": {
             "anyOf": [
@@ -9267,6 +9469,23 @@
             "description": "Freetext station name (one-time visit, no address-book entry created)",
             "title": "Station Name Freetext"
           },
+          "tank_level_before_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel gauge before filling, 0-100 %; only a partial fill-up needs it",
+            "title": "Tank Level Before Pct"
+          },
           "tank_quantity": {
             "anyOf": [
               {
@@ -9440,6 +9659,18 @@
             "description": "Optional battery state-of-health (%)",
             "title": "Battery Soh Pct"
           },
+          "blend_ethanol_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Volume-weighted ethanol percent of the fill-up's pumps; null without components or when any pump's percent is unknown",
+            "title": "Blend Ethanol Pct"
+          },
           "charge_level": {
             "anyOf": [
               {
@@ -9463,6 +9694,14 @@
             ],
             "description": "Charge location: home / public",
             "title": "Charge Location"
+          },
+          "components": {
+            "description": "A blended fill-up's pumps in order; empty for a single-fuel fill-up",
+            "items": {
+              "$ref": "#/components/schemas/FuelRecordComponentResponse"
+            },
+            "title": "Components",
+            "type": "array"
           },
           "cost": {
             "anyOf": [
@@ -9858,6 +10097,18 @@
             "description": "Freetext station name (one-time visit, no address-book entry created)",
             "title": "Station Name Freetext"
           },
+          "tank_level_before_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel gauge before filling, 0-100 %; only a partial fill-up needs it",
+            "title": "Tank Level Before Pct"
+          },
           "tank_quantity": {
             "anyOf": [
               {
@@ -9956,6 +10207,22 @@
               }
             ],
             "title": "Charge Location"
+          },
+          "components": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FuelRecordComponentInput"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to keep the stored pumps; a non-empty list replaces them and recomputes the totals; [] removes them and keeps the totals.",
+            "title": "Components"
           },
           "cost": {
             "anyOf": [
@@ -10424,6 +10691,23 @@
               }
             ],
             "title": "Station Name Freetext"
+          },
+          "tank_level_before_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel gauge before filling, 0-100 %; only a partial fill-up needs it",
+            "title": "Tank Level Before Pct"
           },
           "tank_quantity": {
             "anyOf": [
@@ -31315,6 +31599,23 @@
             "description": "Fuel filter part number",
             "title": "Fuel Filter Part Number"
           },
+          "fuel_tank_capacity_liters": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel tank capacity in liters, for ethanol blending",
+            "title": "Fuel Tank Capacity Liters"
+          },
           "fuel_type": {
             "anyOf": [
               {
@@ -32824,6 +33125,18 @@
             ],
             "description": "Fuel filter part number",
             "title": "Fuel Filter Part Number"
+          },
+          "fuel_tank_capacity_liters": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel tank capacity in liters, for ethanol blending",
+            "title": "Fuel Tank Capacity Liters"
           },
           "fuel_type": {
             "anyOf": [
@@ -34480,6 +34793,23 @@
             ],
             "description": "Fuel filter part number",
             "title": "Fuel Filter Part Number"
+          },
+          "fuel_tank_capacity_liters": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel tank capacity in liters, for ethanol blending",
+            "title": "Fuel Tank Capacity Liters"
           },
           "fuel_type": {
             "anyOf": [

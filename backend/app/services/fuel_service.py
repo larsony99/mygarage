@@ -17,21 +17,27 @@ from typing import Literal
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AddressBookEntry
 from app.models.fuel import FuelRecord
+from app.models.fuel_component import FuelRecordComponent
 from app.models.user import User
 from app.schemas.fuel import (
     READING_AND_AMOUNT_FIELDS,
+    FuelRecordComponentInput,
+    FuelRecordComponentResponse,
     FuelRecordCreate,
     FuelRecordResponse,
     FuelRecordUpdate,
+    check_components,
     check_reading_and_amount,
 )
 from app.services.attachment_cleanup import purge_record_attachments, remove_attachment_files
 from app.services.attachment_counts import attachment_counts
+from app.services.fuel_blend import Part, blend_ethanol_pct, blend_totals
 from app.services.vehicle_lock import lock_vehicle_after_users, lock_vehicle_for_write
 from app.utils.def_sync import (
     delete_def_for_fuel_record,
@@ -105,6 +111,10 @@ async def build_fuel_response(
         entry = await db.get(AddressBookEntry, record.station_address_book_id)
         station_name = (entry.business_name if entry else None) or record.station_name_freetext
     counts = await attachment_counts(db, "fuel", [record.id])
+    if "components" in sa_inspect(record).unloaded:
+        # A row built in this session and refreshed: load them here, async
+        # never lazy-loads.
+        await db.refresh(record, attribute_names=["components"])
     return _fuel_response(record, l_per_100km, l_per_hr, station_name, counts.get(record.id, 0))
 
 
@@ -121,7 +131,58 @@ def _fuel_response(
     record_dict["l_per_hr"] = l_per_hr
     record_dict["station_name"] = station_name
     record_dict["attachment_count"] = attachment_count
+    components = list(record.components)
+    record_dict["components"] = [
+        FuelRecordComponentResponse.model_validate(c, from_attributes=True) for c in components
+    ]
+    record_dict["blend_ethanol_pct"] = blend_ethanol_pct(parts_of(components))
     return FuelRecordResponse(**record_dict)
+
+
+def parts_of(components: Sequence[FuelRecordComponent | FuelRecordComponentInput]) -> list[Part]:
+    """The blend math's view of stored or requested components."""
+    return [
+        Part(
+            liters=c.liters,
+            price_per_unit=c.price_per_unit,
+            cost=c.cost,
+            pump_label=c.pump_label,
+            ethanol_pct=c.ethanol_pct,
+        )
+        for c in components
+    ]
+
+
+def apply_blend_totals(
+    values: dict[str, object],
+    components: Sequence[Part],
+    rebate: Decimal | None,
+) -> None:
+    """Write a blended fill-up's computed parent fields into `values` (C02).
+
+    `liters` and `fuel_grade` always come from the components; `cost`,
+    `price_per_unit` and `price_basis` only when every component is priced,
+    else the typed ones stay. Raises HTTPException 422 for a rebate past the
+    gross or a mix of priced and unpriced components.
+    """
+    try:
+        totals = blend_totals(components, rebate)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    values["liters"] = totals.liters
+    values["fuel_grade"] = totals.fuel_grade
+    if totals.priced:
+        values["cost"] = totals.cost
+        values["price_per_unit"] = totals.price_per_unit
+        values["price_basis"] = "per_volume"
+
+
+def component_rows(components: Sequence[FuelRecordComponentInput]) -> list[FuelRecordComponent]:
+    """New ORM rows for the components, positioned in the order sent."""
+    return [
+        FuelRecordComponent(position=position, **component.model_dump())
+        for position, component in enumerate(components)
+    ]
 
 
 #: Computed L/100km keeps the four places the consumption columns hold, so a
@@ -965,6 +1026,11 @@ class FuelRecordService:
 
             record_dict = record_data.model_dump()
             record_dict["vin"] = vin
+            # Not a column: the rows go on the relationship, the totals on the parent.
+            record_dict.pop("components", None)
+            components_in = record_data.components or []
+            if components_in:
+                apply_blend_totals(record_dict, parts_of(components_in), record_data.rebate)
             # Before the station resolve, which can add an address book row.
             await self._ensure_driver_exists(record_dict.get("driver_user_id"))
 
@@ -1005,8 +1071,8 @@ class FuelRecordService:
             record_dict["station_address_book_id"] = station_id
             record_dict["station_name_freetext"] = station_freetext
 
-            # 2. Insert fuel record.
-            record = FuelRecord(**record_dict)
+            # 2. Insert fuel record, with its components when it's a blend.
+            record = FuelRecord(**record_dict, components=component_rows(components_in))
             self.db.add(record)
             await self.db.flush()  # populate record.id without committing
 
@@ -1142,6 +1208,26 @@ class FuelRecordService:
             old_reading = (record.date, record.odometer_km)
 
             update_data = record_data.model_dump(exclude_unset=True)
+            # Components (C17): omitted keeps them, a list replaces them, [] drops
+            # them and leaves the totals as they are. A fill-up that keeps or gets
+            # components has its totals recomputed on every edit, so a rebate-only
+            # edit moves the cost.
+            update_data.pop("components", None)
+            components_sent = "components" in record_data.model_fields_set
+            new_components = record_data.components if components_sent else None
+            blend = parts_of(new_components if new_components is not None else record.components)
+            if blend:
+                try:
+                    check_components(
+                        list(blend),
+                        missed_fillup=update_data.get("missed_fillup", record.missed_fillup),
+                        kwh=update_data.get("kwh", record.kwh),
+                        propane_liters=update_data.get("propane_liters", record.propane_liters),
+                        tank_size_kg=update_data.get("tank_size_kg", record.tank_size_kg),
+                    )
+                except ValueError as e:
+                    raise HTTPException(status_code=422, detail=str(e))
+                apply_blend_totals(update_data, blend, update_data.get("rebate", record.rebate))
             # Only a changed driver is checked, so a fill-up keeps its driver
             # through an unrelated edit (S13).
             if (
@@ -1235,6 +1321,9 @@ class FuelRecordService:
 
             for field, value in update_data.items():
                 setattr(record, field, value)
+            if new_components is not None:
+                # delete-orphan removes the rows this replaces.
+                record.components = component_rows(new_components)
             # The schema only sees the request; a scale sent to a record with
             # no stored octane has nothing to qualify either.
             if record.octane is None:
