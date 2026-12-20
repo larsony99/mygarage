@@ -82,3 +82,30 @@ All 5 generator disputes accepted; contract.md edited (C01, C02 bounds, C04(a), 
 C24) with a "Review r2" section. 22 adversarial tests + runners in eval-r2-tests/
 (19 pass; 3 fail on SQLite, 2 on PG, all from F1/F2). Cleaned up mgeval and the
 generator's /root/mg-test, /root/mg-test2, mgtest logs and run scripts.
+
+## [2026-12-20] Generator fix r2
+Fixed evaluator r2 findings on feat/fuel-blending (72405898..9dd2263c, 2 commits, pushed;
+no schema/OpenAPI change):
+- F1/F2: fuel_blend.blend_totals (shared by create, edit and JSON import) raises when the
+  computed litres pass 9999.999, the gross passes MONEY_MAX (checked before the rebate, so
+  a rebate can't net an oversize gross back under) or the gross price per litre passes
+  UNIT_PRICE_MAX. The service answers 422 (edit stays atomic), the importer a row error;
+  no reliance on the PG numeric-overflow handler.
+- F5 (MINOR, decided per C02 "fuel_type_used ... stored as sent"): the uniform pump-label
+  grade is set only when fuel_type_used is unset or a petrol-family type (the
+  GRADES_FOR_FUEL_TYPE entries that list E5/E10/E85: gasoline, hybrid, plugin_hybrid, e85).
+  Diesel, LPG, CNG, hydrogen, electric -> fuel_grade NULL, fuel_type_used kept. Also on edit
+  and import.
+- Tests: eval-r2 test_fuel_blending_eval_r2.py adopted as is into
+  backend/tests/integration/routes/ (covered by ci.yml's tests/integration/ path); new unit
+  cases (TestParentBounds, TestGradeAndFuelType) in test_fuel_blend.py; edit-path bounds
+  (422 + unchanged) and diesel/gasoline/edit-to-diesel grade tests in
+  test_fuel_components.py; 3 bounds rows in test_import_json_fuel_components.py.
+CT236 (/root/mg-test, project mgtest, memory 4096 for the runs, restored to 2048), full CI
+path list one leg at a time: SQLite 7 failed / 17159 passed / 938 skipped; PG 16
+7 failed / 18029 passed / 68 skipped. The 7 on both = test_url_validation x6 +
+test_is_private_address fe80::1 (known environment). Mac: ruff format --check (1438 files
+already formatted), ruff check (All checks passed!), pyright 0 errors (1865 warnings).
+Cleanup: compose down -v, /root/mg-test and logs removed; live mygarage untouched.
+Note: the grade rule keys only on fuel_type_used; a single-fuel diesel vehicle that leaves
+fuel_type_used unset still gets a label grade (the vehicle's fuel_type isn't consulted).

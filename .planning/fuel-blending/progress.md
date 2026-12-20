@@ -14,7 +14,9 @@
   - [x] Eval of build r1 (evaluator r2, 2026-12-20): REVISE, 2 MAJOR (F1 litre cap
     bypass breaks the JSON round trip, F2 computed cost past MONEY_MAX on SQLite); see
     eval-r2.md. Disputes all accepted, contract.md "Review r2".
-  - [ ] Build r1 fix: F1/F2 in fuel_blend.blend_totals, adopt eval-r2-tests/test_fuel_blending_eval_r2.py
+  - [x] Build r1 fix (generator r2, 2026-12-20): F1/F2 bounds and the F5 grade rule in
+    fuel_blend.blend_totals, eval-r2 tests adopted; feat/fuel-blending 72405898..9dd2263c
+    (2 commits, pushed). Both DB legs: only the 7 known environment failures.
   - [ ] Build r2: calculator (C06-C08, C21 calc part), tank % (C09-C10), frontend
     (C08, C12, C15, C18, C24 form), after Isaac answers the open decisions
 - [ ] Phase 4 deploy + data migration
@@ -28,7 +30,7 @@ done = built and covered by a passing test on CT236 (SQLite and PG legs).
 | ID | Status | Notes |
 |---|---|---|
 | C01 | done | create/update/get/list carry `components`; every listed 422 case tested (test_fuel_components.py) |
-| C02 | done | cost_i, liters sum, priced/unpriced, rebate incl. 422, price_per_unit gross average, fuel_grade rule; sent parent values overwritten |
+| C02 | done | cost_i, liters sum, priced/unpriced, rebate incl. 422, price_per_unit gross average, fuel_grade rule; sent parent values overwritten. r2: computed liters/gross/price bounded (9999.999 L, MONEY_MAX, UNIT_PRICE_MAX) -> 422 on create, edit (atomic) and a JSON import row error, both DBs; label grade only on unset or petrol-family fuel_type_used (diesel etc. -> NULL) |
 | C03 | done | `blend_ethanol_pct` on FuelRecordResponse; pure cases in tests/unit/services/test_fuel_blend.py |
 | C04 | partial | frozen single-fuel dict test passes; suite green bar 7 env failures that also fail on v3.12.1 in CT236. `tank_ethanol_pct` key not added (C09 not built). More existing tests had to change than C04 allows (see log) |
 | C05 | partial | migration 172 + test_172 (171-state schema built by hand, idempotent, rows/columns/indexes unchanged, cascades, create_all match), PG leg ran. Manual old-image boot check (C19) not done |
@@ -39,7 +41,7 @@ done = built and covered by a passing test on CT236 (SQLite and PG legs).
 | C10 | not started | out of scope this round (needs decision 2) |
 | C11 | done | CRUD + `?pump_label=` + `?newest=true` lookup; all listed tests |
 | C12 | not started | frontend + blend-plan; backend newest-reading lookup exists (C11) |
-| C13 | partial | JSON v11 (nested components, tank level, vehicle capacity, import recomputes via blend_totals), CSV v10 (Blend Ethanol %, Tank Level Before %), v10 CSV corpus shape, round-trip test. Import docs/help text not updated |
+| C13 | partial | JSON v11 (nested components, tank level, vehicle capacity, import recomputes via blend_totals), CSV v10 (Blend Ethanol %, Tank Level Before %), v10 CSV corpus shape, round-trip test. r2: anything create accepts round-trips (eval test_c13_whatever_create_accepts_round_trips passes both DBs). Import docs/help text not updated |
 | C14 | done | test_economy_uses_the_totals; economy_periods/economy_sequence untouched |
 | C15 | not started | no UI this round |
 | C16 | partial | ruff format/check, pyright (0 errors), backend pytest SQLite + PG, tripwire, openapi.json + api.generated.ts regenerated in the schema commits. Frontend gates (bun lint/type-check/test, units manifest, e2e) not run: no bun here; frontend source unchanged except generated types |
