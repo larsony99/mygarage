@@ -2,7 +2,8 @@
 
 Status: generator draft r1, reviewed and edited by evaluator r1 (see "Review r1" at the
 end and eval-r1.md). Isaac answered the open decisions on 2026-12-20 (all RESOLVED, see
-"Open decisions" and "Review r4"). IDs C01-C19 keep their meaning; C20-C24 were added by
+"Open decisions" and "Review r4") and approved the evaluator r4 sensor-confirmed tank %
+proposal the same day ("Review r5"). IDs C01-C19 keep their meaning; C20-C24 were added by
 the evaluator.
 
 Notation: E% = ethanol percent by volume, 0-100. "pp" = percentage points. All volumes are
@@ -63,7 +64,8 @@ lines.
 - C04 Single-fuel unchanged. A fill-up created, read, edited, exported or imported without
   `components` produces the same DB row and the same API/CSV/JSON values as upstream; the
   only differences are additive response keys (`components: []`, `blend_ethanol_pct: null`,
-  `tank_ethanol_pct`, `tank_level_before_pct: null`), the version bumps in C13 and the new
+  `tank_ethanol_pct`, `tank_ethanol_computed_pct`, `tank_ethanol_confirmed_pct: null`,
+  `tank_level_before_pct: null`), the version bumps in C13 and the new
   CSV columns in C13. The migration modifies no existing row. Verify: (a) whole existing
   suite green; edits to existing tests are limited to (i) the export coverage/version/
   corpus tests named in C13, (ii) CSV/JSON version literals and fuel CSV header lists that
@@ -76,7 +78,9 @@ lines.
   vehicle row are identical after upgrade.
 - C05 Migration `172_add_fuel_blending.py` (or the next free number at build time, C23)
   creates `fuel_record_components` and `station_ethanol_readings`, adds nullable
-  `vehicles.fuel_tank_capacity_liters` and nullable `fuel_records.tank_level_before_pct`,
+  `vehicles.fuel_tank_capacity_liters`, nullable `fuel_records.tank_level_before_pct`
+  and (r5, C10) nullable `fuel_records.tank_ethanol_confirmed_pct` Numeric(5,2) 0-100
+  (folded into the same unreleased migration),
   with no server defaults and no change to existing columns, indexes or rows. FATAL = True
   (the ORM maps the new columns, so every fuel query fails without them). Idempotent (second
   run is a no-op). Follows the README rules (inspect(), dialect-aware DDL). `downgrade()`
@@ -124,9 +128,11 @@ lines.
   closest_pct, inputs_used}` where `inputs_used` echoes every defaulted value and, for
   defaulted pump %s, the reading id and read_on date. (r4) `result_pct` is the % the
   returned volumes give; `closest_pct` always equals it (C07's "closest" in the
-  unreachable branches, the same number when reachable, never null). The current-%
-  default is the newest fill's C09 `tank_ethanol_pct`; when that is null (C10) the
-  route 422s naming `current_pct` unless the user types it.
+  unreachable branches, the same number when reachable, never null). (r5) The current-%
+  default is the newest liquid fill's effective tank % (C10): its
+  `tank_ethanol_confirmed_pct` when set (`inputs_used.current_pct.source = "sensor"`,
+  with `fuel_record_id`), else its computed value (`"tank_history"`). When neither exists
+  the route 422s naming `current_pct` unless the user types it.
   Volumes and percents rounded per C21;
   `pump_a_l + pump_b_l == fill_l` exactly after rounding. Verify: >= 12 table-driven cases
   in test_fuel_blend.py with hand-written expected litres, matched within 0.001 L and
@@ -139,8 +145,13 @@ lines.
     volumes 0; closest_pct = current_pct.
   - A% == B%: the result % is fixed; reachable iff it is within 0.01 pp of target; volumes
     all on pump A.
-  - A < 0 or A > Fill (before rounding): `reachable: false`; volumes are all-B (A < 0) or
-    all-A (A > Fill); closest_pct = the % those volumes give.
+  - A < 0 or A > Fill (before rounding): volumes are all-B (A < 0) or all-A (A > Fill);
+    closest_pct = the % those volumes give.
+  - (r5, F10/F11) In every branch `reachable` is decided the same way, from the rounded
+    result: reachable iff |result_pct - target_pct| <= 0.01 pp, where result_pct is the
+    0.01-rounded % the returned (0.001 L) volumes give. So an unreachable-branch
+    endpoint within 0.01 pp of the target is reachable (F10), and a tiny tank whose
+    rounded volumes miss the target by more is not (F11).
   Verify: test_fuel_blend.py (target above both pumps, below both pumps, equal pumps
   reachable and unreachable, already-full tank, over-full input).
 - C08 Units: request and response carry litres; the UI converts with the existing volume
@@ -172,26 +183,47 @@ lines.
   Recomputed on every read, so an edit to any earlier fill (its components' E%, litres,
   gauge, full flag, date) moves every later fill's value on the next GET (C17).
   Liquid fills are records with `liters` > 0 or `missed_fillup`; kWh-only and
-  propane-only records are skipped and get `tank_ethanol_pct` null.
+  propane-only records are skipped and get `tank_ethanol_pct` null. (r5, F12) A
+  `missed_fillup` with no amounts (no litres, kWh or propane) is a liquid fill only when
+  its fuel type indicates the liquid tank: a `tank_ethanol_confirmed_pct` on it, or a
+  canonical `fuel_type_used` of gasoline, hybrid, plugin_hybrid, e85 or diesel, or (when
+  `fuel_type_used` is unset) a vehicle that has no second non-liquid fuel (vehicle
+  `fuel_type` not plugin_hybrid/electric/propane_lpg/cng/hydrogen and
+  `fuel_type_secondary` not electric/propane_lpg/cng/hydrogen). Otherwise (a skipped
+  charge or LPG fill on a PHEV or bi-fuel vehicle, or a non-liquid `fuel_type_used`) it
+  is skipped like a kWh/propane record and does not null the petrol chain.
   Exposed as `tank_ethanol_pct` on FuelRecordResponse (get and list). Verify: 3-to-5-fill
   hand-computed sequences in test_fuel_blend.py within 0.01 pp, including a fill larger
   than capacity, a partial with a gauge reading, a readingless fill after the last full
   tank, and two fills on the same date ordered by time.
-- C10 (rewritten r4 per Open decision 2) No "unknown until measured" state: an entered
-  E% is used as is, whatever its source. `tank_ethanol_pct` is NULL only where the number
-  truly can't be computed from what was entered:
-  - the vehicle has no `fuel_tank_capacity_liters` (every fill NULL);
-  - a `missed_fillup` record (fuel of unknown amount and E% went in);
-  - a fill with no entered E% (no components, or a component without `ethanol_pct`);
-  - a partial fill without `tank_level_before_pct` (the fuel already in is unknown).
-  The chain is not held NULL afterwards: at the next computable fill it restarts. When
-  the previous tank % is not available (the first liquid fill, or the fill right after a
-  NULL one) and remaining > 0, the remaining fuel is counted at that fill's own added E%,
-  so its tank % equals its blend %; the owner checks the real content with the car's
-  flex-fuel sensor and edits the fill if it is wrong. The calculator's typed current %
-  (C06) is not persisted. Verify: test_fuel_blend.py, one case per NULL trigger, the
-  restart after each, and a sensor-correction case (edit the E% of an earlier component,
-  later values move).
+- C10 (r5, owner's sensor model, owner-approved 2026-12-20; replaces the r4 restart rule)
+  An entered E% is used as is, whatever its source. A fill may carry
+  `tank_ethanol_confirmed_pct`: the tank's ethanol % the car's flex-fuel sensor showed
+  after that fill. It is optional, allowed on any liquid fill including a `missed_fillup`
+  (422 on a kWh or propane record), 0-100 with 2 dp (422 outside or finer), and changes
+  no component or parent total. Per fill, in C09 order: if confirmed is set, the fill's
+  tank % is the confirmed value; otherwise it is the C09 computed value. The value carried
+  to the next fill is that effective value. The computed value is NULL when:
+  - the vehicle has no `fuel_tank_capacity_liters` (every computed value NULL; a
+    confirmed value is still that fill's effective value);
+  - the fill is a `missed_fillup` (fuel of unknown amount and E% went in);
+  - the fill has no entered E% (no components, or a component without `ethanol_pct`);
+  - a partial fill has no `tank_level_before_pct` (the fuel already in is unknown);
+  - fuel was left in the tank (remaining > 0) and the previous fill has no effective
+    value (including the first liquid fill).
+  A fill with nothing left in the tank (remaining == 0 exactly: a full fill whose litres
+  reach capacity, or a gauge reading of 0) starts the chain at its own blend %. The app
+  never assumes the leftover fuel's E%: after a NULL the chain stays NULL until a
+  confirmed value or a remaining == 0 fill. FuelRecordResponse carries `tank_ethanol_pct`
+  (effective), `tank_ethanol_computed_pct` (the C09 value, null as above, shown so the
+  owner can see drift) and `tank_ethanol_confirmed_pct` (stored). Editing or clearing a
+  confirmed value, or any earlier fill, moves every later value on the next read. The
+  calculator's typed current % (C06) is not persisted.
+  Verify: test_fuel_blend.py and test_fuel_components.py: first fill with leftover fuel ->
+  NULL; NULL then an unconfirmed fill -> NULL; NULL then a confirmed fill -> the confirmed
+  value, and the next fill computes from it; a confirmed value overriding a computed one;
+  confirmed on a missed fill seeds the next; remaining == 0 restarts; clearing the
+  confirmed value reverts; 422 outside 0-100 or > 2 dp; read-share cannot set it.
 
 ## Station ethanol log
 
@@ -225,9 +257,13 @@ lines.
   the API accepts must import back from its own export (r2). Import of a v11 file
   recreates components and recomputes the parent through
   the C02 code path, ending with the same parent values as exported; a v10 file imports as
-  before. Station readings are not in the vehicle JSON (only in the full backup). CSV
-  keeps one row per fill with totals plus `blend_ethanol_pct` and `tank_level_before_pct`
-  columns; CSV_SCHEMA_VERSION 9 -> 10 (this changes the `units_version` cell of every CSV
+  before. (r5) Each fuel record in the v11 JSON also carries
+  `tank_ethanol_confirmed_pct` and imports back. Station readings are not in the vehicle
+  JSON (only in the full backup). CSV
+  keeps one row per fill with totals plus `blend_ethanol_pct`, `tank_level_before_pct`
+  and (r5) `tank_ethanol_confirmed_pct` columns (headers `Blend Ethanol (%)`, `Tank
+  Level Before (%)`, `Tank Ethanol Confirmed (%)`; the last imports back);
+  CSV_SCHEMA_VERSION 9 -> 10 (this changes the `units_version` cell of every CSV
   export, which is the codebase's convention); a v10 fuel CSV imports as single-fuel rows
   with the totals (components are not carried by CSV, said in the import docs/help).
   Fuelio, Drivvo, Tesla, Telegram `/fuel` and the webhook still create single-fuel rows.
@@ -262,7 +298,8 @@ lines.
   with the editor on, the parent volume/price/cost boxes are read-only and show the
   server's C02 values (the form's existing auto-total does not run on them). (r3) The
   pump-label picker is offered only when the fill's fuel type (or, if unset, the vehicle's
-  `fuel_type`/`fuel_type_secondary`) is petrol-family per C02. Verify:
+  `fuel_type`/`fuel_type_secondary`) is petrol-family per C02. (r5) The fill form gets one
+  optional "Sensor reading after fill (E%)" field (`tank_ethanol_confirmed_pct`). Verify:
   existing `FuelRecordForm.*.test.tsx` pass unedited, FuelComponentsEditor.test.tsx covers
   the read-only totals, plus a manual screenshot of the default form on CT236.
 - C19 Manual end to end on CT236: log an E85 + E10 fill, see blend % and tank %, add a
@@ -412,4 +449,33 @@ Generator disputes from its build r1 log entry, ruled in eval-r2.md:
   NULL because there is no number to carry, and the chain restarts at the next fill
   instead of staying NULL, which is what "carried forward fill to fill" needs. The
   evaluator may challenge the restart rule; the owner's sensor check is the backstop.
+
+## Review r5 (planner-of-record, 2026-12-20, owner-approved evaluator r4 proposal)
+
+Isaac approved eval-r4.md's "Proposed contract wording" on 2026-12-20. Applied:
+
+- F9 MAJOR: RESOLVED by owner decision (sensor-confirmed model). Ruling (b) (restart at
+  the fill's own % after a NULL or at the chain head) is withdrawn, no threshold
+  replaces it. C10 rewritten with the evaluator's wording: optional per-fill
+  `tank_ethanol_confirmed_pct` overrides that fill's tank % and seeds the next; the chain
+  resumes only at a confirmed value or a remaining == 0 fill; responses carry effective,
+  computed and confirmed values. Planner additions, testable: 422 on a kWh/propane record
+  (a confirmed tank % only means something on a liquid fill), and with no tank capacity
+  a confirmed value is still that fill's effective value (only the computed one is NULL).
+- C05: the column is folded into the unreleased fork migration 172 (nothing is released;
+  C23 renumbering applies at the upstream rebase, where 172/173 are now taken on
+  upstream/main by 172_auth_sessions and 173_two_factor).
+- C06: current-% default prefers the confirmed value (`source "sensor"`), then the
+  computed one (`"tank_history"`), else 422 `current_pct`.
+- C07 (F10, F11): `reachable` is |result_pct - target| <= 0.01 pp in every branch,
+  computed from the rounded result.
+- C09 (F12): a no-amount `missed_fillup` counts as a liquid fill only when its fuel type
+  (record, else vehicle) indicates the liquid tank, or it carries a confirmed value.
+- C13: the column rides in the v11 JSON and the v10 CSV and imports back. No further
+  version bump: JSON 11 / CSV 10 were introduced by this same unreleased branch, so no
+  released export has the v11/v10 shape without the column.
+- C04: the additive response keys list the two new tank keys. Generator and evaluator
+  tests that encoded the r4 restart rule or the r4 `reachable` asymmetry change with the
+  contract (C04 allows it as a contract-driven edit); each one is listed in log.md.
+- C18: one optional "Sensor reading after fill (E%)" field (frontend, later round).
 
