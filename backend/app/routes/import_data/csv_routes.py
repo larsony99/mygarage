@@ -102,6 +102,7 @@ from app.schemas.fuel import (
     _validate_octane,
     _validate_octane_scale,
     check_confirmed_pct,
+    check_confirmed_pct_precision,
 )
 from app.schemas.hours import HoursRecordCreate
 from app.schemas.odometer import OdometerRecordCreate
@@ -542,6 +543,9 @@ async def import_fuel_csv(
                     obc_trip_duration_s=obc_trip_duration_s,
                 )
             try:
+                check_confirmed_pct_precision(
+                    tank_ethanol_confirmed_pct, name="Tank Ethanol Confirmed (%)"
+                )
                 check_confirmed_pct(
                     tank_ethanol_confirmed_pct,
                     kwh=kwh,

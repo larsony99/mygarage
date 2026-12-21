@@ -378,3 +378,106 @@ async def test_csv_round_trip_keeps_the_sensor_reading(
     assert r.status_code == 200, r.text
     fills = await _fills(client, auth_headers, target)
     assert [f["tank_ethanol_confirmed_pct"] for f in fills] == [None, "62.75"]
+
+
+#: Sensor values on both sides of the API's two-decimal-place rule (F14).
+_PRECISION_CASES = ["12.345", "0.001", "99.999", "12.340", "12.3", "1e1", "99.99", "0"]
+
+
+async def _api_accepts(client: AsyncClient, headers: dict[str, str], vin: str, value: str) -> bool:
+    r = await client.post(
+        f"/api/vehicles/{vin}/fuel",
+        headers=headers,
+        json={
+            "vin": vin,
+            "date": "2026-06-01",
+            "odometer_km": 1000,
+            "liters": "30.000",
+            "is_full_tank": True,
+            "tank_ethanol_confirmed_pct": value,
+        },
+    )
+    assert r.status_code in (201, 422), r.text
+    return r.status_code == 201
+
+
+@pytest.mark.parametrize("value", _PRECISION_CASES)
+async def test_json_import_refuses_a_sensor_value_the_api_refuses_for_precision(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    make_vehicle: Callable[[], Awaitable[str]],
+    value: str,
+) -> None:
+    """F14: a JSON sensor % past two decimal places is a row error, never rounded."""
+    api_ok = await _api_accepts(client, auth_headers, await make_vehicle(), value)
+    target = await make_vehicle()
+    payload = {
+        "export_version": "11",
+        "units": "metric",
+        "fuel_records": [
+            {
+                "date": "2026-06-01",
+                "odometer_km": "1000.00",
+                "liters": "30.000",
+                "is_full_tank": True,
+                "tank_ethanol_confirmed_pct": value,
+            }
+        ],
+    }
+    result = await _import(client, auth_headers, target, payload)
+    fills = await _fills(client, auth_headers, target)
+    if api_ok:
+        assert result["fuel_records"]["success_count"] == 1, result
+        assert Decimal(fills[0]["tank_ethanol_confirmed_pct"]) == Decimal(value)
+    else:
+        assert result["fuel_records"]["success_count"] == 0, result
+        assert fills == []
+        assert "decimal places" in json.dumps(result), result
+
+
+async def test_csv_import_refuses_a_sensor_value_the_api_refuses_for_precision(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    make_vehicle: Callable[[], Awaitable[str]],
+) -> None:
+    """F14: the CSV importer holds `Tank Ethanol Confirmed (%)` to the API's two places."""
+    source = await make_vehicle()
+    r = await client.post(
+        f"/api/vehicles/{source}/fuel",
+        headers=auth_headers,
+        json={
+            "vin": source,
+            "date": "2026-06-01",
+            "odometer_km": 1000,
+            "liters": "30.000",
+            "cost": "30.00",
+            "is_full_tank": True,
+            "tank_ethanol_confirmed_pct": "20",
+        },
+    )
+    assert r.status_code == 201, r.text
+    r = await client.get(
+        f"/api/export/vehicles/{source}/fuel/csv?units=metric", headers=auth_headers
+    )
+    assert r.status_code == 200, r.text
+    exported = r.text
+    for value in _PRECISION_CASES:
+        api_ok = await _api_accepts(client, auth_headers, await make_vehicle(), value)
+        body = exported.replace(",20.00,", f",{value},", 1)
+        assert body != exported
+        target = await make_vehicle()
+        r = await client.post(
+            f"/api/import/vehicles/{target}/fuel/csv",
+            headers=auth_headers,
+            files={"file": ("fuel.csv", body.encode(), "text/csv")},
+            data={"skip_duplicates": "true"},
+        )
+        assert r.status_code == 200, r.text
+        fills = await _fills(client, auth_headers, target)
+        if api_ok:
+            assert r.json()["success_count"] == 1, (value, r.text)
+            assert Decimal(fills[0]["tank_ethanol_confirmed_pct"]) == Decimal(value)
+        else:
+            assert r.json()["success_count"] == 0, (value, r.text)
+            assert fills == []
+            assert "Tank Ethanol Confirmed (%) takes at most 2 decimal places" in r.text, r.text

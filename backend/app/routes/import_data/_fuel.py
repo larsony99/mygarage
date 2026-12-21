@@ -61,6 +61,7 @@ from app.schemas.fuel import (
     _validate_octane_scale,
     check_components,
     check_confirmed_pct,
+    check_confirmed_pct_precision,
 )
 from app.services.fuel_blend import blend_totals
 from app.services.fuel_service import component_rows, parts_of
@@ -277,6 +278,7 @@ def _fuel_record_from_json(
         obc_trip_duration_s=obc_trip_duration_s,
     )
     try:
+        check_confirmed_pct_precision(tank_ethanol_confirmed_pct, name="tank_ethanol_confirmed_pct")
         check_confirmed_pct(
             tank_ethanol_confirmed_pct,
             kwh=kwh,

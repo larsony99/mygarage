@@ -30,6 +30,8 @@ from pydantic import (
     AfterValidator,
     BaseModel,
     Field,
+    TypeAdapter,
+    ValidationError,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -293,6 +295,35 @@ def check_confirmed_pct(
         return
     if kwh is not None or propane_liters is not None or tank_size_kg is not None:
         raise ValueError(CONFIRMED_PCT_NOT_ON_OTHER_FUELS)
+
+
+#: The decimal places a sensor-confirmed tank % takes, on the API and in imports.
+CONFIRMED_PCT_DECIMAL_PLACES = 2
+
+#: The same precision rule the API's Field(decimal_places=...) applies, so an
+#: import refuses exactly what a create or update 422s.
+_CONFIRMED_PCT_PRECISION = TypeAdapter(
+    Annotated[Decimal, Field(decimal_places=CONFIRMED_PCT_DECIMAL_PLACES)]
+)
+
+
+def check_confirmed_pct_precision(confirmed_pct: Decimal | None, *, name: str) -> None:
+    """Raise ValueError when an imported sensor % is finer than the API takes (C10, F14).
+
+    The importers' bounds check (`_within_api_bounds`) leaves precision alone
+    because converted figures run past their columns' places. This value is
+    never converted, so a 12.345 in a file is a typo or a foreign tool, and
+    rounding it to 12.35 would store a reading the sensor never showed.
+    """
+    if confirmed_pct is None:
+        return
+    try:
+        _CONFIRMED_PCT_PRECISION.validate_python(confirmed_pct)
+    except ValidationError:
+        raise ValueError(
+            f"{name} takes at most {CONFIRMED_PCT_DECIMAL_PLACES} decimal places, "
+            f"not {format(confirmed_pct, 'f')}"
+        ) from None
 
 
 #: 10,000 hours, past any trip timer an OBC shows and well inside the int4 column
