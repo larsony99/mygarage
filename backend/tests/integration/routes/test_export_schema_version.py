@@ -7,7 +7,7 @@ backup's top-level `"export_version"` field. Bumping it for the CSV surface
 silently moved the JSON backup contract too, since both endpoints read one
 name. This module proves the fix: `CSV_SCHEMA_VERSION` and
 `JSON_SCHEMA_VERSION` are independent, `EXPORT_SCHEMA_VERSION` is gone,
-(current literals: CSV "10" / JSON "11" since migration 172's fuel blending;
+(current literals: CSV "10" / JSON "11" since migration 174's fuel blending;
 CSV "9" / JSON "10" were migration 171's plug-in fill-up labels,
 CSV "8" / JSON "9" were batch 3a's whole service visits,
 which also carry the #211 EN 16942 fuel grade and insurance no-claims class;
@@ -334,7 +334,7 @@ class TestCSVSchemaVersionAlsoAppliesToUnitBearingPairs:
 
 class TestJSONExportVersionUnchanged:
     """The JSON backup's `export_version` is the current JSON literal ("11" since
-    migration 172's fuel blending; "10" since migration 171's plug-in fill-up labels; "9" since
+    migration 174's fuel blending; "10" since migration 171's plug-in fill-up labels; "9" since
     every section is complete, fuel records carry the EN 16942 `fuel_grade` and
     insurance rows the `no_claims_class`, #211; "8" was insurance entries
     carrying `coverages`, "7" the household `insurance_policies` list, "6" the

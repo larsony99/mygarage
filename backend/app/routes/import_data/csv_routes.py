@@ -482,7 +482,7 @@ async def import_fuel_csv(
             soc_start_pct = parse_decimal(row.get("SOC Start (%)", ""))
             soc_end_pct = parse_decimal(row.get("SOC End (%)", ""))
             battery_soh_pct = parse_decimal(row.get("Battery SOH (%)", ""))
-            # CSV v10 (migration 172). "Blend Ethanol (%)" is derived from the
+            # CSV v10 (migration 174). "Blend Ethanol (%)" is derived from the
             # components, which the CSV doesn't carry, so it isn't read back.
             tank_level_before_pct = parse_decimal(row.get("Tank Level Before (%)", ""))
             tank_ethanol_confirmed_pct = parse_decimal(row.get("Tank Ethanol Confirmed (%)", ""))

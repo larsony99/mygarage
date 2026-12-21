@@ -35,7 +35,7 @@ MIGRATIONS = Path(_m.__file__).parent
 #: never into 136: a historical migration doesn't follow later models (Fable F-2).
 ADDED_AFTER_136: frozenset[str] = frozenset(
     {
-        # Migration 172, fuel blending.
+        # Migration 174, fuel blending.
         "vehicles.fuel_tank_capacity_liters",
         "fuel_records.tank_level_before_pct",
         "fuel_records.tank_ethanol_confirmed_pct",
