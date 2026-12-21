@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.constants.fuel import GRADES_FOR_FUEL_TYPE, PUMP_LABEL_FUEL_GRADES, normalize_fuel_type
+from app.constants.fuel import (
+    GRADES_FOR_FUEL_TYPE,
+    PUMP_LABEL_FUEL_GRADES,
+    FuelTypeEnum,
+    normalize_fuel_type,
+)
 from app.schemas._money import MONEY_MAX, UNIT_PRICE_MAX
 
 LITERS_STEP = Decimal("0.001")
@@ -184,7 +189,8 @@ class TankFill:
 
     `added_pct` is the E% the user entered on the fill's components (their
     unrounded blend %), None when nothing was entered. Its source (tester,
-    label, assumed) never matters to the math.
+    label, assumed) never matters to the math. `confirmed_pct` is the tank %
+    the car's flex-fuel sensor showed after the fill, None when not read.
     """
 
     id: int
@@ -196,6 +202,88 @@ class TankFill:
     odometer_km: Decimal | None = None
     missed_fillup: bool = False
     tank_level_before_pct: Decimal | None = None
+    confirmed_pct: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class TankValue:
+    """One fill's tank ethanol %, to 0.01.
+
+    `effective` is the confirmed value when there is one, else `computed`;
+    it is what the next fill's computation starts from (C10).
+    """
+
+    effective: Decimal | None
+    computed: Decimal | None
+
+
+#: Fuel types whose fill goes into the liquid tank the chain tracks (C09).
+TANK_FUEL_TYPES: frozenset[FuelTypeEnum] = frozenset(
+    {
+        FuelTypeEnum.GASOLINE,
+        FuelTypeEnum.HYBRID,
+        FuelTypeEnum.PLUGIN_HYBRID,
+        FuelTypeEnum.E85,
+        FuelTypeEnum.DIESEL,
+    }
+)
+
+#: A vehicle fuel that isn't the liquid tank: a missed fill-up on a vehicle
+#: that also takes one of these may have been that fuel (C09 r5, F12).
+_OTHER_FUELS: frozenset[FuelTypeEnum] = frozenset(
+    {
+        FuelTypeEnum.ELECTRIC,
+        FuelTypeEnum.PROPANE_LPG,
+        FuelTypeEnum.CNG,
+        FuelTypeEnum.HYDROGEN,
+    }
+)
+
+
+def _canonical(fuel_type: str | None) -> FuelTypeEnum | None:
+    if fuel_type is None or not fuel_type.strip():
+        return None
+    return normalize_fuel_type(fuel_type)
+
+
+def vehicle_has_other_fuel(fuel_type: str | None, fuel_type_secondary: str | None) -> bool:
+    """Whether the vehicle also takes a fuel that isn't the liquid tank (PHEV, LPG bi-fuel...)."""
+    primary = _canonical(fuel_type)
+    secondary = _canonical(fuel_type_secondary)
+    return (
+        primary == FuelTypeEnum.PLUGIN_HYBRID
+        or primary in _OTHER_FUELS
+        or secondary in _OTHER_FUELS
+    )
+
+
+def is_tank_fill(
+    *,
+    liters: Decimal | None,
+    kwh: Decimal | None,
+    propane_liters: Decimal | None,
+    missed_fillup: bool,
+    fuel_type_used: str | None,
+    confirmed_pct: Decimal | None,
+    vehicle_takes_other_fuel: bool,
+) -> bool:
+    """Whether a record is a liquid fill the tank chain walks (C09).
+
+    Litres make it one. A kWh or propane record never is. A missed fill-up
+    with no amounts is one when its fuel type says the liquid tank: a sensor
+    reading on it, a tank `fuel_type_used`, or (type unset) a vehicle with no
+    second, non-liquid fuel. A skipped charge or LPG fill on a PHEV or
+    bi-fuel vehicle is left out, so it doesn't break the petrol chain (F12).
+    """
+    if liters is not None and liters > 0:
+        return True
+    if not missed_fillup or kwh is not None or propane_liters is not None:
+        return False
+    if confirmed_pct is not None:
+        return True
+    if fuel_type_used is not None and fuel_type_used.strip():
+        return _canonical(fuel_type_used) in TANK_FUEL_TYPES
+    return not vehicle_takes_other_fuel
 
 
 def tank_order_key(fill: TankFill) -> tuple[date, datetime, bool, Decimal, int]:
@@ -211,12 +299,13 @@ def tank_order_key(fill: TankFill) -> tuple[date, datetime, bool, Decimal, int]:
     )
 
 
-def _tank_after(fill: TankFill, capacity: Decimal, before: Decimal | None) -> Decimal | None:
-    """The tank's E% right after `fill`, unrounded; None when it can't be computed.
+def _tank_computed(fill: TankFill, capacity: Decimal, before: Decimal | None) -> Decimal | None:
+    """The tank's E% right after `fill` from the entered figures, unrounded; None when unknown.
 
-    `before` is the tank's E% after the previous fill, None when that one
-    couldn't be computed or there is none: then the fuel already in is counted
-    at this fill's own E% (the chain restarts here, C10).
+    `before` is the previous fill's effective tank E%, None when it has none
+    or there is no previous fill. Fuel left in the tank is never assumed to
+    be any E% (C10): with some left and no `before`, the value is unknown.
+    Only a fill with nothing left (remaining == 0) starts the chain afresh.
     """
     if fill.missed_fillup:
         return None  # fuel of unknown amount and E% went in
@@ -229,29 +318,42 @@ def _tank_after(fill: TankFill, capacity: Decimal, before: Decimal | None) -> De
         remaining = Decimal(fill.tank_level_before_pct) / 100 * capacity
     else:
         return None  # a partial fill with no gauge: the fuel already in is unknown
-    if remaining <= 0 or before is None:
+    if remaining <= 0:
         return fill.added_pct
+    if before is None:
+        return None  # fuel of unknown E% is still in the tank
     return (remaining * before + liters * fill.added_pct) / (remaining + liters)
+
+
+def tank_ethanol_chain(fills: Sequence[TankFill], capacity: Decimal | None) -> dict[int, TankValue]:
+    """Each liquid fill's effective and computed tank E% after filling, keyed by fill id.
+
+    Walked in (date, time, odometer, id) order. A fill's effective value is
+    its sensor-confirmed one when set, else the computed one; the effective
+    value is carried to the next fill at full precision (a confirmed value
+    is carried as entered) and every value is rounded only at output.
+    Without a tank capacity nothing can be computed, so the computed values
+    are all None and only confirmed values show.
+    """
+    cap = Decimal(capacity) if capacity is not None and capacity > 0 else None
+    out: dict[int, TankValue] = {}
+    before: Decimal | None = None
+    for fill in sorted(fills, key=tank_order_key):
+        computed = _tank_computed(fill, cap, before) if cap is not None else None
+        effective = Decimal(fill.confirmed_pct) if fill.confirmed_pct is not None else computed
+        out[fill.id] = TankValue(
+            effective=q(effective, PCT_STEP) if effective is not None else None,
+            computed=q(computed, PCT_STEP) if computed is not None else None,
+        )
+        before = effective
+    return out
 
 
 def tank_ethanol_pcts(
     fills: Sequence[TankFill], capacity: Decimal | None
 ) -> dict[int, Decimal | None]:
-    """Each liquid fill's tank E% after filling, to 0.01, keyed by fill id.
-
-    Carried fill to fill at full precision in (date, time, odometer, id)
-    order and rounded only at output. Every value is None for a vehicle
-    without a tank capacity.
-    """
-    if capacity is None or capacity <= 0:
-        return {fill.id: None for fill in fills}
-    out: dict[int, Decimal | None] = {}
-    before: Decimal | None = None
-    for fill in sorted(fills, key=tank_order_key):
-        after = _tank_after(fill, Decimal(capacity), before)
-        out[fill.id] = q(after, PCT_STEP) if after is not None else None
-        before = after
-    return out
+    """Each liquid fill's effective tank E% after filling, to 0.01, keyed by fill id (C10)."""
+    return {fid: value.effective for fid, value in tank_ethanol_chain(fills, capacity).items()}
 
 
 def newest_tank_fill(fills: Sequence[TankFill]) -> TankFill | None:

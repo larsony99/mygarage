@@ -14,15 +14,19 @@ from app.services.fuel_blend import (
     LITERS_STEP,
     Part,
     TankFill,
+    TankValue,
     blend_ethanol_pct,
     blend_fuel_grade,
     blend_totals,
     component_cost,
+    is_tank_fill,
     newest_tank_fill,
     plan_fill_to_full,
     q,
     shared_fuel_grade,
+    tank_ethanol_chain,
     tank_ethanol_pcts,
+    vehicle_has_other_fuel,
 )
 
 D = Decimal
@@ -367,6 +371,7 @@ def _fill(
     missed: bool = False,
     at: datetime | None = None,
     odo: str | None = None,
+    confirmed: str | None = None,
 ) -> TankFill:
     return TankFill(
         id=fid,
@@ -378,6 +383,7 @@ def _fill(
         odometer_km=D(odo) if odo is not None else None,
         missed_fillup=missed,
         tank_level_before_pct=D(level) if level is not None else None,
+        confirmed_pct=D(confirmed) if confirmed is not None else None,
     )
 
 
@@ -448,45 +454,43 @@ class TestTankChain:
 
 
 class TestTankChainNullAndRestart:
+    """C10 r5: after a NULL the chain stays NULL until a sensor reading or an empty tank."""
+
     def test_no_capacity_nulls_every_fill(self) -> None:
         fills = [_fill(1, 1, "60", "10"), _fill(2, 2, "30", "50")]
         assert tank_ethanol_pcts(fills, None) == {1: None, 2: None}
         assert tank_ethanol_pcts(fills, D("0")) == {1: None, 2: None}
 
-    def test_missed_fillup_is_null_then_restarts(self) -> None:
+    def test_missed_fillup_is_null_and_the_chain_stays_null(self) -> None:
         fills = [
             _fill(1, 1, "60", "10"),
             _fill(2, 4, "20", None, missed=True),
-            # restart: 30 L in, the 30 L already there counted at this fill's 50
+            # 30 L left of unknown E%: not guessed (r5), NULL
             _fill(3, 8, "30", "50"),
-            # carried on normally: 30 L at 10 onto 30 L at 50 = 30
+            # still 30 L of unknown E% left: NULL
             _fill(4, 12, "30", "10"),
         ]
-        assert tank_ethanol_pcts(fills, CAP) == {
-            1: D("10.00"),
-            2: None,
-            3: D("50.00"),
-            4: D("30.00"),
-        }
+        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: None, 3: None, 4: None}
 
-    def test_no_entered_pct_is_null_then_restarts(self) -> None:
+    def test_no_entered_pct_is_null_and_the_next_stays_null(self) -> None:
         fills = [_fill(1, 1, "60", "10"), _fill(2, 4, "30", None), _fill(3, 8, "30", "70")]
-        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: None, 3: D("70.00")}
+        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: None, 3: None}
 
-    def test_partial_without_gauge_is_null_then_restarts(self) -> None:
+    def test_partial_without_gauge_is_null_and_the_next_stays_null(self) -> None:
         fills = [
             _fill(1, 1, "60", "10"),
             _fill(2, 4, "10", "85", full=False),
             _fill(3, 8, "30", "30"),
         ]
-        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: None, 3: D("30.00")}
+        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: None, 3: None}
 
-    def test_first_fill_with_fuel_already_in_starts_at_its_own_pct(self) -> None:
-        assert tank_ethanol_pcts([_fill(1, 1, "30", "50")], CAP) == {1: D("50.00")}
+    def test_first_fill_with_fuel_already_in_is_null(self) -> None:
+        assert tank_ethanol_pcts([_fill(1, 1, "30", "50")], CAP) == {1: None}
 
-    def test_restart_on_a_partial_with_a_gauge(self) -> None:
+    def test_partial_with_a_gauge_after_a_null_stays_null(self) -> None:
+        # 15 L of unknown E% left (gauge 25 % of 60): no guess.
         fills = [_fill(1, 1, "20", None), _fill(2, 2, "10", "85", full=False, level="25")]
-        assert tank_ethanol_pcts(fills, CAP) == {1: None, 2: D("85.00")}
+        assert tank_ethanol_pcts(fills, CAP) == {1: None, 2: None}
 
     def test_sensor_correction_by_editing_an_earlier_fill(self) -> None:
         # Owner's sensor says fill 1 was really 20 %, not 10: later values move.
@@ -500,6 +504,87 @@ class TestTankChainNullAndRestart:
         newest = newest_tank_fill(fills)
         assert newest is not None and newest.id == 2
         assert newest_tank_fill([]) is None
+
+
+class TestTankChainSensorConfirmed:
+    """C10 r5: a sensor-confirmed tank % overrides the fill's value and seeds the next."""
+
+    def test_null_then_a_confirmed_fill_then_computed_from_it(self) -> None:
+        fills = [
+            _fill(1, 1, "30", "50"),  # 30 L of unknown left: NULL
+            _fill(2, 4, "30", "10", confirmed="27.5"),  # sensor: 27.5
+            # 30 L at 85 onto 30 L at 27.5: (825 + 2550) / 60 = 56.25
+            _fill(3, 8, "30", "85"),
+        ]
+        chain = tank_ethanol_chain(fills, CAP)
+        assert chain[1] == TankValue(effective=None, computed=None)
+        assert chain[2] == TankValue(effective=D("27.50"), computed=None)
+        assert chain[3] == TankValue(effective=D("56.25"), computed=D("56.25"))
+
+    def test_confirmed_overrides_a_computed_value_and_both_show(self) -> None:
+        fills = [
+            _fill(1, 1, "60", "10"),
+            # computed (300 + 1500) / 60 = 30; the sensor says 33
+            _fill(2, 4, "30", "50", confirmed="33"),
+            # 30 L at 10 onto 30 L at 33 (not 30): (990 + 300) / 60 = 21.5
+            _fill(3, 8, "30", "10"),
+        ]
+        chain = tank_ethanol_chain(fills, CAP)
+        assert chain[2] == TankValue(effective=D("33.00"), computed=D("30.00"))
+        assert chain[3] == TankValue(effective=D("21.50"), computed=D("21.50"))
+        assert tank_ethanol_pcts(fills, CAP) == {1: D("10.00"), 2: D("33.00"), 3: D("21.50")}
+
+    def test_confirmed_on_a_missed_fill_seeds_the_next(self) -> None:
+        fills = [
+            _fill(1, 1, "60", "10"),
+            _fill(2, 4, None, None, missed=True, confirmed="40"),
+            # 30 L at 70 onto 30 L at 40: (1200 + 2100) / 60 = 55
+            _fill(3, 8, "30", "70"),
+        ]
+        chain = tank_ethanol_chain(fills, CAP)
+        assert chain[2] == TankValue(effective=D("40.00"), computed=None)
+        assert chain[3].effective == D("55.00")
+
+    def test_clearing_the_confirmed_value_reverts(self) -> None:
+        with_sensor = [_fill(1, 1, "60", "10"), _fill(2, 4, "30", "50", confirmed="33")]
+        without = [_fill(1, 1, "60", "10"), _fill(2, 4, "30", "50")]
+        assert tank_ethanol_pcts(with_sensor, CAP)[2] == D("33.00")
+        assert tank_ethanol_pcts(without, CAP)[2] == D("30.00")
+
+    def test_confirmed_shows_without_a_tank_capacity(self) -> None:
+        fills = [_fill(1, 1, "60", "10", confirmed="12"), _fill(2, 4, "30", "50")]
+        chain = tank_ethanol_chain(fills, None)
+        assert chain[1] == TankValue(effective=D("12.00"), computed=None)
+        assert chain[2] == TankValue(effective=None, computed=None)
+
+    def test_confirmed_is_carried_as_entered(self) -> None:
+        # 30 L at 0 onto 30 L at 33.33: 16.665 -> 16.67 (half up)
+        fills = [_fill(1, 1, "30", "10", confirmed="33.33"), _fill(2, 2, "30", "0")]
+        assert tank_ethanol_pcts(fills, CAP)[2] == D("16.67")
+
+
+class TestTankChainEmptyTankRestart:
+    """C10 r5: remaining == 0 exactly starts the chain at the fill's own blend %."""
+
+    def test_full_fill_reaching_capacity_restarts_after_a_null(self) -> None:
+        fills = [
+            _fill(1, 1, "30", None),
+            _fill(2, 4, "60", "15"),  # 60 L into 60 L: nothing left, 15
+            _fill(3, 8, "30", "85"),  # (450 + 2550) / 60 = 50
+        ]
+        assert tank_ethanol_pcts(fills, CAP) == {1: None, 2: D("15.00"), 3: D("50.00")}
+
+    def test_gauge_reading_of_zero_restarts(self) -> None:
+        fills = [
+            _fill(1, 1, "30", None),
+            _fill(2, 4, "20", "85", full=False, level="0"),  # empty: 85
+            _fill(3, 8, "10", "10", full=False, level="50"),  # 30 L at 85 + 10 at 10 = 66.25
+        ]
+        assert tank_ethanol_pcts(fills, CAP) == {1: None, 2: D("85.00"), 3: D("66.25")}
+
+    def test_one_millilitre_short_of_capacity_is_not_a_restart(self) -> None:
+        fills = [_fill(1, 1, "30", None), _fill(2, 4, "59.999", "15")]
+        assert tank_ethanol_pcts(fills, CAP) == {1: None, 2: None}
 
 
 class TestReachableFromTheRoundedResult:
@@ -535,3 +620,65 @@ class TestReachableFromTheRoundedResult:
             for target in (D("33.33"), D("50.01"), D("66.67"), D("12.34")):
                 plan = plan_fill_to_full(cap, D("0"), D("0"), D("100"), D("0"), target)
                 assert plan.reachable is (abs(plan.result_pct - target) <= D("0.01")), (cap, target)
+
+
+class TestTankFillClassification:
+    """C09 r5 (F12): which no-amount missed fill-ups count as liquid fills."""
+
+    @staticmethod
+    def _missed(
+        fuel_type_used: str | None = None,
+        *,
+        other: bool = False,
+        confirmed: str | None = None,
+        liters: str | None = None,
+        kwh: str | None = None,
+    ) -> bool:
+        return is_tank_fill(
+            liters=D(liters) if liters is not None else None,
+            kwh=D(kwh) if kwh is not None else None,
+            propane_liters=None,
+            missed_fillup=True,
+            fuel_type_used=fuel_type_used,
+            confirmed_pct=D(confirmed) if confirmed is not None else None,
+            vehicle_takes_other_fuel=other,
+        )
+
+    def test_single_fuel_vehicle_type_unset_is_a_tank_fill(self) -> None:
+        assert self._missed() is True
+
+    def test_phev_or_bi_fuel_type_unset_is_skipped(self) -> None:
+        assert self._missed(other=True) is False
+
+    @pytest.mark.parametrize("used", ["gasoline", "Gasoline", "e85", "diesel", "plugin_hybrid"])
+    def test_a_tank_fuel_type_counts_even_on_a_phev(self, used: str) -> None:
+        assert self._missed(used, other=True) is True
+
+    @pytest.mark.parametrize("used", ["electric", "propane_lpg", "cng", "hydrogen", "other"])
+    def test_a_non_tank_fuel_type_is_skipped(self, used: str) -> None:
+        assert self._missed(used) is False
+
+    def test_a_sensor_reading_makes_it_a_tank_fill(self) -> None:
+        assert self._missed("electric", other=True, confirmed="30") is True
+
+    def test_litres_always_count_and_kwh_never(self) -> None:
+        assert self._missed("electric", other=True, liters="5") is True
+        assert self._missed(kwh="10") is False
+
+    @pytest.mark.parametrize(
+        ("primary", "secondary", "other"),
+        [
+            ("Plug-in Hybrid", None, True),
+            ("plugin_hybrid", None, True),
+            ("gasoline", "propane_lpg", True),
+            ("gasoline", "cng", True),
+            ("e85", None, False),
+            ("gasoline", None, False),
+            (None, None, False),
+            ("diesel", "gasoline", False),
+        ],
+    )
+    def test_vehicle_has_other_fuel(
+        self, primary: str | None, secondary: str | None, other: bool
+    ) -> None:
+        assert vehicle_has_other_fuel(primary, secondary) is other

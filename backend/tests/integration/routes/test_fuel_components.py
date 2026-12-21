@@ -820,10 +820,11 @@ class TestTankEthanol:
         got = await client.get(_url(vin, second), headers=auth_headers)
         # (30 x 20 + 30 x 50) / 60 = 35
         assert _d(got.json()["tank_ethanol_pct"]) == Decimal("35.00")
-        # Deleting fill 1 restarts the chain at fill 2's own 50 %.
+        # Deleting fill 1 leaves fill 2 first with 30 L of unknown fuel in: NULL, no
+        # guess (C10 r5; r4 restarted it at its own 50 %).
         assert (await client.delete(_url(vin, first), headers=auth_headers)).status_code == 204
         got = await client.get(_url(vin, second), headers=auth_headers)
-        assert _d(got.json()["tank_ethanol_pct"]) == Decimal("50.00")
+        assert got.json()["tank_ethanol_pct"] is None
 
     async def test_no_capacity_is_null(
         self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
@@ -834,7 +835,7 @@ class TestTankEthanol:
         assert got.json()["tank_ethanol_pct"] is None
         assert _d(got.json()["blend_ethanol_pct"]) == Decimal("50.00")
 
-    async def test_fill_without_entered_pct_is_null_and_the_next_restarts(
+    async def test_fill_without_entered_pct_is_null_and_the_next_stays_null(
         self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
     ) -> None:
         vin = own_vehicle.vin
@@ -872,7 +873,8 @@ class TestTankEthanol:
             components=[_pump("30", "70", "E85", "assumed")],
         )
         assert nxt.status_code == 201, nxt.text
-        assert _d(nxt.json()["tank_ethanol_pct"]) == Decimal("70.00")
+        # 30 L of unknown fuel still in: NULL until a sensor reading (C10 r5; r4 said 70).
+        assert nxt.json()["tank_ethanol_pct"] is None
 
 
 @pytest_asyncio.fixture
