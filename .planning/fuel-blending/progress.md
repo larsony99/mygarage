@@ -39,6 +39,13 @@
   - [x] Eval of build r3 (evaluator r5): feature APPROVE; F13 MAJOR rebase/migration-number
     hazard (renumber 172 -> 174 at the upstream rebase, add numbering guard), F14/F15 MINOR
     (eval-r5.md)
+  - [x] Generator r4 (2026-12-20): rebased onto upstream/main e0a91b6b, fork migration
+    renumbered 172 -> 174 (F13, own commit af8ac965) + eval-r5 numbering guard adopted,
+    F14 strict (imports row-error a sensor % past 2 dp), F15 assertion restored, openapi.json
+    regenerated. Head 78ca4014, pushed to `rebase/feat-fuel-blending` only: the
+    force-with-lease push to feat/fuel-blending was blocked by the unattended-approval
+    gate, so feat/fuel-blending is STILL c44ec1b5 (pending: run the force-with-lease push
+    by hand). Both DB legs: only the 7 known environment failures.
   - [ ] Build r4: frontend (C08 UI, C12 editor prefill, C15, C18 incl. the sensor field,
     C24 form), C19 manual
 - [ ] Phase 4 deploy + data migration
@@ -55,7 +62,7 @@ done = built and covered by a passing test on CT236 (SQLite and PG legs).
 | C02 | done | cost_i, liters sum, priced/unpriced, rebate incl. 422, price_per_unit gross average, fuel_grade rule; sent parent values overwritten. r2: computed liters/gross/price bounded (9999.999 L, MONEY_MAX, UNIT_PRICE_MAX) -> 422 on create, edit (atomic) and a JSON import row error, both DBs; label grade only on unset or petrol-family fuel_type_used (diesel etc. -> NULL) |
 | C03 | done | `blend_ethanol_pct` on FuelRecordResponse; pure cases in tests/unit/services/test_fuel_blend.py |
 | C04 | partial | frozen single-fuel dict carries the r5 keys (`tank_ethanol_computed_pct`, `tank_ethanol_confirmed_pct`: null); suite green bar 7 env failures. r3 test edits: registries/header lists for the new column + the contract-driven restart flips (log.md) |
-| C05 | partial | migration 172 now also adds `fuel_records.tank_ethanol_confirmed_pct` NUMERIC(5,2) (folded, unreleased); test_172 covers it incl. a rerun on the earlier 172 shape; PG leg ran. Manual old-image boot check (C19) not done |
+| C05 | partial | (r4: renumbered to migration 174) migration 172 now also adds `fuel_records.tank_ethanol_confirmed_pct` NUMERIC(5,2) (folded, unreleased); test_172 covers it incl. a rerun on the earlier 172 shape; PG leg ran. Manual old-image boot check (C19) not done |
 | C06 | done (backend) | r3: current-% default = newest fill's sensor value (`source sensor`, fuel_record_id), else computed (`tank_history`), else 422 current_pct |
 | C07 | done | r3: reachable = abs(rounded result - target) <= 0.01 in every branch (F10/F11); eval sweep reference updated, 1200 cases |
 | C08 | partial | API is litres-only (US-gal 56.781 L case in the pure table); UI conversion + units manifest are frontend (build r3) |
@@ -63,15 +70,15 @@ done = built and covered by a passing test on CT236 (SQLite and PG legs).
 | C10 | done | r5: optional tank_ethanol_confirmed_pct overrides + seeds; no restart guess (NULL until confirmed or remaining == 0); 422 out of 0-100/>2 dp/on kWh-propane; read-share 403; pure + route + 600-seq confirmed sweep |
 | C11 | done | CRUD + `?pump_label=` + `?newest=true` lookup; all listed tests |
 | C12 | partial | blend-plan pump % default from the newest (station, label) reading with reading_id/read_on, typed wins, no reading -> 422; components-editor prefill is frontend |
-| C13 | partial | JSON v11 + CSV v10 carry `tank_ethanol_confirmed_pct` / `Tank Ethanol Confirmed (%)` and import back (JSON and CSV round-trip tests); no version bump (both unreleased, this branch). Import docs/help text not updated |
+| C13 | partial | JSON v11 + CSV v10 carry `tank_ethanol_confirmed_pct` / `Tank Ethanol Confirmed (%)` and import back (JSON and CSV round-trip tests); r4 (F14): both importers row-error a value past 2 dp, same rule as the API 422 (parity tests on 8 values); no version bump (both unreleased, this branch). Import docs/help text not updated |
 | C14 | done | test_economy_uses_the_totals; economy_periods/economy_sequence untouched |
 | C15 | not started | no UI this round |
-| C16 | partial | r3: ruff format --check + ruff check clean, pyright 0 errors (1865 warnings, unchanged), openapi.json + api.generated.ts regenerated. Frontend gates/e2e still not run (no bun) |
+| C16 | partial | r4: ruff format --check (1464 files) + ruff check clean, pyright 0 errors (1876 warnings, upstream code added), authz tripwire no findings, openapi.json regenerated (HTTPBearer dropped on the ethanol-reading routes, as upstream #342), api.generated.ts unchanged. Frontend gates/e2e still not run (no bun) |
 | C17 | done | plus test_editing_an_earlier_fill_moves_a_later_one (edit and delete of fill 1 move fill 2) |
 | C18 | not started | no UI this round (r5 adds the optional sensor field) |
 | C19 | not started | manual |
 | C20 | done | ETHANOL_PUMP_LABELS, each label + unknown 422 + grade mapping tested; FuelGradeEnum unchanged |
 | C21 | done | calculator half-up litres case (10.0005 -> 10.001), B = Fill - rounded A sum check, no-float test covers the new code |
 | C22 | done | blend-plan: read-share 200, unrelated 403/404, writes nothing; `# tripwire: read-only`, tripwire no findings |
-| C23 | done (note) | INDEX.md regenerated. upstream/main now has 172_auth_sessions + 173_two_factor: at the upstream rebase the migration must become 174 (not done this round; branch still on v3.12.1) |
+| C23 | done | r4: rebased onto upstream/main e0a91b6b (172_auth_sessions, 173_two_factor); fork migration is now `174_add_fuel_blending` (test_174), INDEX.md regenerated, no REPLACES; tests/migrations/test_ev5_migration_numbering.py guards duplicate numbers |
 | C24 | partial | backend schema/validation (0 < x <= 2000), set/clear/0/negative tests, JSON export. Vehicle form, gal input and units-manifest row are frontend |

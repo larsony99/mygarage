@@ -275,3 +275,68 @@ local only. CT236 /root/mg-eval5 (-p mgeval5): feat fuel set 4735 passed 11 skip
 memory 2048; stack down -v, mgeval5-test:rebased image and /root/mg-eval5 removed; live
 mygarage untouched. Files: eval-r5.md, eval-r5-tests/.
 
+## [2026-12-20] Generator r4: upstream rebase + renumber 174
+Fresh clone mg-build5. Rebased feat/fuel-blending (c44ec1b5, on v3.12.1) onto upstream/main
+e0a91b6b. Conflicts as eval-r5 predicted: INDEX.md at the first fork commit and at the
+sensor commit (regenerated with tools/gen_migration_index.py each time), and
+test_response_contract.py COMPUTED_VOCAB at the blend-plan vocabulary commit (kept both
+upstream's LoginAuthenticated/LoginChallenge and the fork's BlendPlanInputUsed). The 14 fork
+commits became 873ab205..355a9de7.
+
+Renumber (F13), its own commit af8ac965: next free number on upstream at that moment was
+174 (upstream tops out at 173_two_factor). `git mv` 172_add_fuel_blending.py ->
+174_add_fuel_blending.py and test_172_add_fuel_blending.py -> test_174_add_fuel_blending.py
+(stem, test names, docstrings, log lines), "migration 172" -> 174 in models (fuel,
+fuel_component, station_ethanol_reading, vehicle), export.py, csv_routes.py,
+test_export_schema_version, test_import_compatibility_corpus, test_136 registry comment;
+INDEX.md regenerated; no REPLACES. eval-r5 `test_ev5_migration_numbering.py` copied
+unchanged into backend/tests/migrations/ (covered by ci.yml's tests/migrations/ PG path, so
+test_pg_ci_path holds). The first fork commit's subject still says "(migration 172)";
+history not rewritten for a subject line.
+
+F14: implemented the stricter option. `check_confirmed_pct_precision` (schemas/fuel.py)
+validates through a pydantic TypeAdapter with the same `decimal_places=2` the API field
+uses, so imports and the API agree on every value (12.340 and 1e1 accepted, 12.345 /
+0.001 / 99.999 refused); the JSON and CSV importers call it and turn it into a row error
+worded with the file's field/header. Commit 589105ba, tests: JSON parametrized + CSV parity
+with the API on 8 values. Consequence for the evaluator: the unmodified eval-r5
+`TestRoundTrip::test_csv_import_rejects_bad_sensor_values` now fails on its
+`stored["12.345"] == [12.35]` line (it encodes the old bounds-only behaviour; the import now
+refuses the row). Not edited; reported. Its JSON twin accepts either outcome and passes.
+
+F15: eval-r4 `test_edit_delete_insert_out_of_order` asserts the full
+{f4: None, f3: None, f1: 20} after restoring the capacity (4ad4e7e7). No eval-r*-tests
+reference file edited.
+
+openapi.json regenerated (78ca4014): upstream #342 dropped the HTTPBearer scheme, the fork's
+three ethanol-reading routes still carried it; api.generated.ts unchanged.
+
+Feat SHAs (upstream/main e0a91b6b..78ca4014): 873ab205 65da5e72 6aaec024 088d9942 ebb4dd72
+b0191f63 cec0b44e 47c6297b 4cce3773 31889f05 4b9bb4fa ef64ce6f 1fea20e5 355a9de7 af8ac965
+589105ba 4ad4e7e7 78ca4014. All earlier feat SHAs in these docs refer to the pre-rebase
+branch.
+
+Tests, CT236 /root/mg-test (git archive of 78ca4014, 0 AppleDouble files), project mgtest,
+throwaway image mgtest-test:rebased built from the rebased Dockerfile.test (pyotp), ci.yml
+pg-migrations-pytest-path list in order, one DB at a time, memory 4096 for the runs:
+SQLite 7 failed / 19872 passed / 936 skipped; PG 16 7 failed / 20745 passed / 63 skipped
+(test_174 PG legs ran, numbering guard passed). The 7 on both are the known environment
+failures: test_url_validation x6 (domain_whitelist_wildcard, valid_oidc_url,
+http_allowed_for_oidc, nhtsa_subdomain_wildcard, tomtom_subdomain, idn_domain) +
+test_is_private_address fe80::1; same set as before the rebase, so no clean-upstream
+baseline run was needed. Informational: unmodified eval-r5 migration/sweep/API files on
+SQLite: 1 failed (the F14 line above) / 1738 passed / 1 skipped. Mac: ruff format --check
+1464 files formatted, ruff check clean, pyright (--pythonpath .venv/bin/python) 0 errors /
+1876 warnings, authz tripwire no findings. Memory restored: `pct config 236` -> memory 2048.
+Cleanup: stack down -v, mgtest-test:rebased removed, /root/mg-test and runner/logs removed;
+live mygarage untouched (Up 8 hours (healthy)).
+
+Push: `git push --force-with-lease=feat/fuel-blending:c44ec1b5 origin feat/fuel-blending`
+was BLOCKED by Hermes' unattended-approval gate (force push). Not worked around. The rebased
+head is on the new side branch `rebase/feat-fuel-blending` = 78ca4014 (normal push);
+origin/feat/fuel-blending is still c44ec1b5. To finish: from a checkout of the side branch,
+`git push --force-with-lease=feat/fuel-blending:c44ec1b5 origin
+78ca4014:refs/heads/feat/fuel-blending`, then delete the side branch. Cron f4e89c9dfcb7 was
+paused per eval-r5 (not re-checked here); keep it paused until that push, or it rebases the
+old branch again.
+
