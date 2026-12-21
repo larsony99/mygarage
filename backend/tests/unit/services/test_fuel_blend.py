@@ -500,3 +500,38 @@ class TestTankChainNullAndRestart:
         newest = newest_tank_fill(fills)
         assert newest is not None and newest.id == 2
         assert newest_tank_fill([]) is None
+
+
+class TestReachableFromTheRoundedResult:
+    """C07 r5 (F10, F11): reachable iff |result_pct - target| <= 0.01 in every branch."""
+
+    def test_all_a_endpoint_within_the_tolerance_is_reachable(self) -> None:
+        # 60 L, 30 L at 10, pumps 85/10, target 47.51: all A gives 47.50 (F10).
+        distinct = plan_fill_to_full(D("60"), D("30"), D("10"), D("85"), D("10"), D("47.51"))
+        equal = plan_fill_to_full(D("60"), D("30"), D("10"), D("85"), D("85"), D("47.51"))
+        full = plan_fill_to_full(D("60"), D("60"), D("47.50"), D("85"), D("10"), D("47.51"))
+        assert distinct.result_pct == equal.result_pct == full.result_pct == D("47.50")
+        assert distinct.reachable is equal.reachable is full.reachable is True
+        assert (distinct.pump_a_l, distinct.pump_b_l) == (D("30.000"), D("0.000"))
+
+    def test_all_a_endpoint_past_the_tolerance_is_not(self) -> None:
+        plan = plan_fill_to_full(D("60"), D("30"), D("10"), D("85"), D("10"), D("47.52"))
+        assert plan.result_pct == D("47.50") and plan.reachable is False
+
+    def test_all_b_endpoint_within_the_tolerance_is_reachable(self) -> None:
+        # empty 60 L, pumps 85/10, target 9.99: all B gives 10.00
+        plan = plan_fill_to_full(D("60"), D("0"), D("0"), D("85"), D("10"), D("9.99"))
+        assert (plan.pump_a_l, plan.result_pct, plan.reachable) == (D("0.000"), D("10.00"), True)
+
+    def test_tiny_tank_whose_rounded_volumes_miss_is_not_reachable(self) -> None:
+        # cap 0.107 L, pumps 100/0, target 33.33: A = 0.03566 -> 0.036 L gives 33.64 % (F11)
+        plan = plan_fill_to_full(D("0.107"), D("0"), D("0"), D("100"), D("0"), D("33.33"))
+        assert plan.pump_a_l == D("0.036") and plan.result_pct == D("33.64")
+        assert plan.reachable is False
+
+    def test_no_reachable_plan_misses_by_more_than_the_tolerance(self) -> None:
+        for cap_milli in range(100, 6000, 7):
+            cap = D(cap_milli) / 1000
+            for target in (D("33.33"), D("50.01"), D("66.67"), D("12.34")):
+                plan = plan_fill_to_full(cap, D("0"), D("0"), D("100"), D("0"), target)
+                assert plan.reachable is (abs(plan.result_pct - target) <= D("0.01")), (cap, target)

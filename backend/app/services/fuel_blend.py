@@ -324,9 +324,7 @@ def plan_fill_to_full(
     if fill <= 0:
         result = q(cur_pct, PCT_STEP)
         zero = q(Decimal(0), LITERS_STEP)
-        return FillPlan(
-            abs(target - cur_pct) <= REACH_TOLERANCE_PP, zero, zero, zero, result, result
-        )
+        return FillPlan(_reaches(result, target), zero, zero, zero, result, result)
 
     fill_l = q(fill, LITERS_STEP)
 
@@ -337,19 +335,28 @@ def plan_fill_to_full(
         return (current * cur_pct + a_l * a_pct + b_l * b_pct) / total
 
     if a_pct == b_pct:
-        exact = mix(fill, Decimal(0))
         result = q(mix(fill_l, Decimal(0)), PCT_STEP)
-        reachable = abs(exact - target) <= REACH_TOLERANCE_PP
-        return FillPlan(reachable, fill_l, fill_l, q(Decimal(0), LITERS_STEP), result, result)
+        return FillPlan(
+            _reaches(result, target), fill_l, fill_l, q(Decimal(0), LITERS_STEP), result, result
+        )
 
     a_exact = (cap * target - current * cur_pct - fill * b_pct) / (a_pct - b_pct)
     if a_exact < -_LITRE_NOISE:
-        reachable, a_l = False, q(Decimal(0), LITERS_STEP)
+        a_l = q(Decimal(0), LITERS_STEP)  # past what pump B alone gives: all B
     elif a_exact > fill + _LITRE_NOISE:
-        reachable, a_l = False, fill_l
+        a_l = fill_l  # past what pump A alone gives: all A
     else:
-        reachable = True
         a_l = min(q(max(a_exact, Decimal(0)), LITERS_STEP), fill_l)
     b_l = fill_l - a_l
     result = q(mix(a_l, b_l), PCT_STEP)
-    return FillPlan(reachable, fill_l, a_l, b_l, result, result)
+    return FillPlan(_reaches(result, target), fill_l, a_l, b_l, result, result)
+
+
+def _reaches(result_pct: Decimal, target_pct: Decimal) -> bool:
+    """Whether the rounded result is within REACH_TOLERANCE_PP of the target (C07 r5).
+
+    The same test in every branch, on the figure the response shows: an
+    all-A or all-B endpoint that lands within 0.01 pp counts as reached (F10),
+    and a tiny tank whose 0.001 L volumes miss by more does not (F11).
+    """
+    return abs(result_pct - target_pct) <= REACH_TOLERANCE_PP
