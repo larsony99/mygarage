@@ -160,3 +160,24 @@ alone: 243 passed. Mac: ruff format --check (1440 files already formatted), ruff
 Cleanup: compose down -v, /root/mg-test, runner and logs removed; live mygarage untouched
 (Up 4 hours (healthy)). Frontend (C08 UI, C12 editor, C15, C18, C24 form) not started.
 
+
+## [2026-12-20] Evaluator r4: calculator + tank %
+Evaluated feat/fuel-blending 9dd2263c..c399bf82 (fresh clone, no feat commits). Verdict:
+CHANGES REQUIRED, contract first. Calculator + blend-plan endpoint APPROVE: 1200-case
+randomized sweep matches an exact-rational reference bit for bit (volumes, result, reachable;
+parts sum exactly, no negatives); permissions (owner/read/write 200, unrelated 403/404, no
+auth 401, reader cannot write), newest reading per label (same-day tie, other label/station
+ignored, fallback on delete), gauge units and 422s all pass. Tank chain matches C09/C10 text
+on 600 random sequences and on API edit/delete/insert/re-date/same-date sequences, but the
+C10 restart rule is a guess (F9 MAJOR). Rulings: (a) upheld, (b) rejected, (c) upheld,
+(d) upheld with F12. MINORs F10 (reachable tolerance asymmetry), F11 (tiny-tank reachable
+off target), F12 (no-amount missed fill on PHEV/LPG breaks chain). Owner input mid-round:
+the flex-fuel sensor confirms the tank % after a fill; eval-r4.md proposes C05/C06/C10/C13/C18
+wording for an optional per-fill tank_ethanol_confirmed_pct (overrides and seeds; chain
+resumes only at a confirmed value or an empty-tank fill), pending Isaac's OK, not implemented.
+CT236 /root/mg-eval4 (-p mgeval4): fuel set 2089 passed on SQLite and PG 16 (dialect probe
+postgresql); wider fuel/import/export/schemas 5936 passed 4 skipped (SQLite), 5934 passed 6
+skipped (PG); tripwire no findings. Test-file numstat additions only (3 deleted lines =
+docstrings/import). c399bf82 registry edit legitimate. Memory 4096 for runs, restored to
+2048 after a vzdump lock cleared; stack down -v, /root/mg-eval4 removed; live mygarage
+untouched. Files: eval-r4.md, eval-r4-tests/.
