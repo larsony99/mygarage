@@ -39223,11 +39223,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "List Ethanol Readings",
         "tags": [
           "Ethanol readings"
@@ -39286,11 +39281,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Create Ethanol Reading",
         "tags": [
           "Ethanol readings"
@@ -39343,11 +39333,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Delete Ethanol Reading",
         "tags": [
           "Ethanol readings"
@@ -52682,11 +52667,6 @@
             "description": "Validation error, or a request the server refused"
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "summary": "Blend Plan",
         "tags": [
           "Fuel Records"
