@@ -253,3 +253,25 @@ can't parse 3.15 syntax). Cleanup: compose down -v, /root/mg-test, runner and lo
 live mygarage untouched (Up 7 hours (healthy)). Frontend (C08 UI, C12 editor, C15, C18 incl.
 the sensor field, C24 form) not started.
 
+## [2026-12-20] Evaluator r5: sensor-confirmed tank %
+Judged feat/fuel-blending c44ec1b5 against Review r5. Feature code APPROVE, no BLOCKER:
+independent Fraction references from the contract text agree with the code on 1000 chain
+sequences (with and without capacity; confirmed on partial/no-gauge/missed fills, 0 and
+100, remaining == 0 exact restarts, 1 mL short stays NULL) + 700 edit/clear/delete
+mutations, 2000 calculator cases (reachable == |rounded result - target| <= 0.01 in every
+branch, F10/F11) + 3000 tiny tanks, a 26,620-row F12 classifier table; API walks for C06
+precedence (tank_history -> sensor -> request -> 422 -> sensor on a missed fill -> restart),
+F12 PHEV/LPG missed fills, 422s, read-share 403, JSON + CSV round trip of the sensor column,
+migration column type/rerun on both DBs. All generator test flips justified by Review r5
+(eval-r4 restore check narrowed, F15 MINOR). F14 MINOR: imports round a > 2 dp sensor
+value (bounds-only importer convention). F13 MAJOR: rebase onto upstream/main e0a91b6b
+conflicts (INDEX.md at ee09e247, test_response_contract.py COMPUTED_VOCAB at c399bf82), so
+the cron would abort and not push; a by-hand resolution keeps a duplicate 172 that the
+whole suite passes (SQLite 5766 / PG 6508 passed, only the new eval-r5 numbering guard
+fails); renumbered-to-174 probe green (5767 / 6509). Recommend renumber at the rebase, adopt
+the guard, gate the cron before force-push. Nothing pushed to feat; throwaway branches
+local only. CT236 /root/mg-eval5 (-p mgeval5): feat fuel set 4735 passed 11 skipped
+(SQLite), 4747 passed (PG 16, dialect postgresql). Memory 4096 for the runs, restored
+memory 2048; stack down -v, mgeval5-test:rebased image and /root/mg-eval5 removed; live
+mygarage untouched. Files: eval-r5.md, eval-r5-tests/.
+

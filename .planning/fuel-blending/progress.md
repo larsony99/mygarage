@@ -36,7 +36,9 @@
     migration 172), no-guess chain, F10/F11/F12, eval-r4 tests adopted;
     feat/fuel-blending c399bf82..c44ec1b5 (4 commits, pushed). Both DB legs: only the 7 known
     environment failures.
-  - [ ] Eval of build r3 (evaluator r5)
+  - [x] Eval of build r3 (evaluator r5): feature APPROVE; F13 MAJOR rebase/migration-number
+    hazard (renumber 172 -> 174 at the upstream rebase, add numbering guard), F14/F15 MINOR
+    (eval-r5.md)
   - [ ] Build r4: frontend (C08 UI, C12 editor prefill, C15, C18 incl. the sensor field,
     C24 form), C19 manual
 - [ ] Phase 4 deploy + data migration
