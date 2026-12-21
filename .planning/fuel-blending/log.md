@@ -181,3 +181,75 @@ skipped (PG); tripwire no findings. Test-file numstat additions only (3 deleted 
 docstrings/import). c399bf82 registry edit legitimate. Memory 4096 for runs, restored to
 2048 after a vzdump lock cleared; stack down -v, /root/mg-eval4 removed; live mygarage
 untouched. Files: eval-r4.md, eval-r4-tests/.
+
+## [2026-12-20] Generator build r3 (sensor-confirmed tank %)
+Planner-of-record first: Isaac approved the evaluator r4 proposal; applied eval-r4.md's
+wording to contract.md ("Review r5": C10 rewritten, C05/C06/C07/C09/C13/C18/C04 edits, F9
+RESOLVED by owner decision, ruling (b) withdrawn), planning commit 484d7f7d, before code.
+Code on feat/fuel-blending c399bf82..c44ec1b5 (4 commits, pushed; origin had not moved):
+1. fc5f4532 C07 r5 (F10/F11): reachable = abs(result_pct - target) <= 0.01 in every branch,
+   on the rounded result. Plan table unchanged (every row still holds); new unit cases.
+2. cfe9fc77 C10 r5 pure chain: no restart guess (computed NULL when fuel is left and the
+   previous fill has no effective value; remaining == 0 starts afresh), confirmed value
+   overrides and seeds; tank_ethanol_chain -> (effective, computed). F12 is_tank_fill: a
+   no-amount missed fill counts only with a sensor value, a tank fuel_type_used
+   (gasoline/hybrid/plugin_hybrid/e85/diesel), or type unset on a vehicle with no second
+   non-liquid fuel (not PHEV, LPG/CNG/H2/electric bi-fuel).
+3. 2aca54cc column + API: fuel_records.tank_ethanol_confirmed_pct NUMERIC(5,2) folded
+   into migration 172 (choice: fold, nothing released; upstream/main now has
+   172_auth_sessions and 173_two_factor, so C23's renumber to 174 is due at the upstream
+   rebase, not done here; the fold is idempotent and a DB stamped with the earlier 172
+   shape gets the column at that renumber, new test covers the rerun). 0-100, 2 dp; 422 on
+   kWh/propane (create, merged edit, JSON + CSV import). Responses: tank_ethanol_pct,
+   tank_ethanol_computed_pct, tank_ethanol_confirmed_pct. Blend-plan current % default:
+   sensor -> tank_history -> 422. JSON v11 / CSV v10 carry it ("Tank Ethanol Confirmed
+   (%)"), imports back; no version bump: v11/v10 were introduced by this unreleased branch,
+   so no released file has those versions without the column. INDEX.md and
+   openapi.json/api.generated.ts regenerated (openapi-typescript 7.13.0).
+4. c44ec1b5 eval-r4 tests adopted: test_ev4_calc_sweep.py -> tests/unit/services/,
+   test_fuel_blending_eval_r4.py -> tests/integration/routes/; dialect probe and ev4run.sh
+   left as evaluator tooling.
+Contract-driven test changes (C04: allowed because the contract changed, Review r5):
+- test_fuel_blend.py TestTankChainNullAndRestart: test_missed_fillup_is_null_then_restarts
+  -> ..._and_the_chain_stays_null (3: 50 -> None, 4: 30 -> None);
+  test_no_entered_pct_is_null_then_restarts -> ..._and_the_next_stays_null (3: 70 -> None);
+  test_partial_without_gauge_is_null_then_restarts -> ..._and_the_next_stays_null
+  (3: 30 -> None); test_first_fill_with_fuel_already_in_starts_at_its_own_pct ->
+  test_first_fill_with_fuel_already_in_is_null (50 -> None);
+  test_restart_on_a_partial_with_a_gauge -> test_partial_with_a_gauge_after_a_null_stays_null
+  (85 -> None).
+- test_fuel_components.py: test_editing_an_earlier_fill_moves_a_later_one last step (delete
+  fill 1: 50 -> None); test_fill_without_entered_pct_is_null_and_the_next_restarts ->
+  ..._and_the_next_stays_null (70 -> None); frozen single-fuel dict +2 null keys (C04 list).
+- test_ev4_calc_sweep.py: ref_plan reachable on the rounded result (C07 r5); probes flip
+  (tolerance asymmetry: distinct pumps now reachable; small tank: worst <= 0.01);
+  ref_chain strict by default + confirmed values; restart-count test now also asserts the
+  app shows none of the r4 guesses; added a 600-sequence confirmed sweep (with and without
+  capacity) and a seeding-coverage check.
+- test_fuel_blending_eval_r4.py: out-of-order step (f4 70 -> None, f3 28 -> None, and the
+  capacity-restore check moved to f1 = 20); null-triggers test (f3 10 -> None, f5 50 -> None).
+Registry/header edits (C04 ii/iii): test_136 list, export column classification (+header,
+fuel CSV count 39 -> 40), export schema/JSON coverage, CSV v6 header lists, v10 CSV corpus
+header/row (+31.00 expected), test_172 _NEW_COLUMNS. No assertion removed beyond the flips
+listed above (numstat: test_fuel_blend 199/17, test_fuel_components 354/4, test_172 40/9,
+corpus 5/3, classification 2/1; the deletions are those flips, renames and old literals).
+New tests: sensor sequences (null -> confirmed -> computed, override, missed-fill seed,
+clear reverts, no capacity), remaining == 0 restarts (full to capacity, gauge 0, 1 mL
+short is not), F12 classifier table + PHEV/petrol API cases, 422 bounds/2 dp/kWh/propane,
+read-share 403, blend-plan sensor default, F10 via API, JSON/CSV round trip + row errors,
+migration rerun on the earlier 172 shape.
+CT236 (/root/mg-test, project mgtest, memory 4096 for the runs, restored: memory 2048),
+tree md5-verified against git archive of c44ec1b5. Fuel set (SQLite): 2755 passed, 7
+skipped. Full SQLite (`pytest tests`): 7 failed / 19746 passed / 879 skipped. PG 16 (ci.yml
+pg-migrations path list, in order): 7 failed / 20617 passed / 68 skipped. The 7 on both =
+test_url_validation x6 (domain_whitelist_wildcard, valid_oidc_url, http_allowed_for_oidc,
+nhtsa_subdomain_wildcard, tomtom_subdomain, idn_domain) + test_is_private_address
+fe80::1 (known environment). An earlier PG attempt with a bare `tests` path was discarded:
+pytest folds the walk and pg_migration_path_test drops the schema mid-run (1025 errors),
+which is why ci.yml lists paths; the runner tears down its stack itself. Mac: ruff format
+--check (1442 files already formatted), ruff check (All checks passed!), pyright 0 errors /
+1865 warnings (unchanged), authz tripwire no findings (backend/.venv python; system python
+can't parse 3.15 syntax). Cleanup: compose down -v, /root/mg-test, runner and logs removed;
+live mygarage untouched (Up 7 hours (healthy)). Frontend (C08 UI, C12 editor, C15, C18 incl.
+the sensor field, C24 form) not started.
+
