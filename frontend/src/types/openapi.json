@@ -1892,7 +1892,7 @@
                 "type": "null"
               }
             ],
-            "description": "The fill-up a tank_history value came from",
+            "description": "The fill-up a sensor or tank_history value came from",
             "title": "Fuel Record Id"
           },
           "read_on": {
@@ -1921,11 +1921,12 @@
             "title": "Reading Id"
           },
           "source": {
-            "description": "request = typed; gauge = current_level_pct x capacity; vehicle = its tank capacity; tank_history = the newest fill's tank %; station_reading = the station's newest reading for the pump's label",
+            "description": "request = typed; gauge = current_level_pct x capacity; vehicle = its tank capacity; sensor = the newest fill's flex-fuel sensor reading; tank_history = the newest fill's computed tank %; station_reading = the station's newest reading for the pump's label",
             "enum": [
               "request",
               "gauge",
               "vehicle",
+              "sensor",
               "tank_history",
               "station_reading"
             ],
@@ -2168,7 +2169,7 @@
             "type": "string"
           },
           "reachable": {
-            "description": "Whether the target can be hit within 0.01 points",
+            "description": "Whether result_pct is within 0.01 points of the target",
             "title": "Reachable",
             "type": "boolean"
           },
@@ -9779,6 +9780,23 @@
             "description": "Freetext station name (one-time visit, no address-book entry created)",
             "title": "Station Name Freetext"
           },
+          "tank_ethanol_confirmed_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after this fill-up. Optional; overrides the computed tank percent for this fill-up and seeds the next one. Not allowed on a kWh or propane record",
+            "title": "Tank Ethanol Confirmed Pct"
+          },
           "tank_level_before_pct": {
             "anyOf": [
               {
@@ -10407,6 +10425,30 @@
             "description": "Freetext station name (one-time visit, no address-book entry created)",
             "title": "Station Name Freetext"
           },
+          "tank_ethanol_computed_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tank's ethanol percent right after this fill-up as computed from the previous fill-up's tank percent and the percents entered on this fill's pumps, recomputed on every read. Null without a vehicle tank capacity, on a missed fill-up, a fill-up with no ethanol percent entered, a partial fill-up without a gauge reading, or when fuel was left in the tank and the previous fill-up has no tank percent (the app never assumes the leftover fuel's percent)",
+            "title": "Tank Ethanol Computed Pct"
+          },
+          "tank_ethanol_confirmed_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after this fill-up. Optional; overrides the computed tank percent for this fill-up and seeds the next one. Not allowed on a kWh or propane record",
+            "title": "Tank Ethanol Confirmed Pct"
+          },
           "tank_ethanol_pct": {
             "anyOf": [
               {
@@ -10416,7 +10458,7 @@
                 "type": "null"
               }
             ],
-            "description": "The tank's ethanol percent right after this fill-up, carried fill to fill from the percents entered on each fill's pumps and recomputed on every read. Null without a vehicle tank capacity, on a missed fill-up, a fill-up with no ethanol percent entered, or a partial fill-up without a gauge reading",
+            "description": "The tank's ethanol percent right after this fill-up: tank_ethanol_confirmed_pct when set, else tank_ethanol_computed_pct. The value the next fill-up's computation starts from",
             "title": "Tank Ethanol Pct"
           },
           "tank_level_before_pct": {
@@ -11013,6 +11055,23 @@
               }
             ],
             "title": "Station Name Freetext"
+          },
+          "tank_ethanol_confirmed_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after this fill-up. Optional; overrides the computed tank percent for this fill-up and seeds the next one. Not allowed on a kWh or propane record",
+            "title": "Tank Ethanol Confirmed Pct"
           },
           "tank_level_before_pct": {
             "anyOf": [

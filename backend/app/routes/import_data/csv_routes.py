@@ -101,6 +101,7 @@ from app.schemas.fuel import (
     _validate_fuel_grade,
     _validate_octane,
     _validate_octane_scale,
+    check_confirmed_pct,
 )
 from app.schemas.hours import HoursRecordCreate
 from app.schemas.odometer import OdometerRecordCreate
@@ -484,6 +485,7 @@ async def import_fuel_csv(
             # CSV v10 (migration 172). "Blend Ethanol (%)" is derived from the
             # components, which the CSV doesn't carry, so it isn't read back.
             tank_level_before_pct = parse_decimal(row.get("Tank Level Before (%)", ""))
+            tank_ethanol_confirmed_pct = parse_decimal(row.get("Tank Ethanol Confirmed (%)", ""))
             charge_level = _in_vocabulary(
                 _blank_to_none((row.get("Charge Level") or "").strip()),
                 "charge_level",
@@ -514,6 +516,7 @@ async def import_fuel_csv(
                 soc_end_pct="SOC End (%)",
                 battery_soh_pct="Battery SOH (%)",
                 tank_level_before_pct="Tank Level Before (%)",
+                tank_ethanol_confirmed_pct="Tank Ethanol Confirmed (%)",
                 obc_trip_duration_s="OBC Trip Duration (s)",
             ):
                 _within_api_bounds(
@@ -535,8 +538,18 @@ async def import_fuel_csv(
                     soc_end_pct=soc_end_pct,
                     battery_soh_pct=battery_soh_pct,
                     tank_level_before_pct=tank_level_before_pct,
+                    tank_ethanol_confirmed_pct=tank_ethanol_confirmed_pct,
                     obc_trip_duration_s=obc_trip_duration_s,
                 )
+            try:
+                check_confirmed_pct(
+                    tank_ethanol_confirmed_pct,
+                    kwh=kwh,
+                    propane_liters=propane_liters,
+                    tank_size_kg=tank_size_kg,
+                )
+            except ValueError as e:
+                raise _RowError(str(e)) from None
 
             # R5's fuel key. A part is compared only when the file has its
             # column (T-16), so two same-day fill-ups at one odometer both
@@ -634,6 +647,7 @@ async def import_fuel_csv(
                 charge_location=charge_location,
                 battery_soh_pct=battery_soh_pct,
                 tank_level_before_pct=tank_level_before_pct,
+                tank_ethanol_confirmed_pct=tank_ethanol_confirmed_pct,
             )
             # A savepoint per row, flushed inside it so the end-of-import sync
             # has the record's id, and a row the database rejects rolls back

@@ -295,6 +295,9 @@ EXPECTED_SINGLE_FUEL: dict[str, Any] = {
     "components": [],
     "blend_ethanol_pct": None,
     "tank_ethanol_pct": None,
+    # Additive, r5 (C10 sensor-confirmed tank %).
+    "tank_ethanol_confirmed_pct": None,
+    "tank_ethanol_computed_pct": None,
 }
 
 
@@ -877,6 +880,282 @@ class TestTankEthanol:
         assert nxt.json()["tank_ethanol_pct"] is None
 
 
+class TestTankEthanolSensorConfirmed:
+    """tank_ethanol_confirmed_pct: the flex-fuel sensor's tank % after a fill (C10 r5)."""
+
+    async def test_null_then_confirmed_then_computed_from_it(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        # First fill with 30 L of unknown fuel left: computed NULL.
+        first = await _create(client, auth_headers, vin, components=[_pump("30", "50")])
+        assert first.status_code == 201, first.text
+        assert first.json()["tank_ethanol_pct"] is None
+        assert first.json()["tank_ethanol_computed_pct"] is None
+        # NULL then an unconfirmed fill: still NULL.
+        second = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-03",
+            odometer_km=10300,
+            components=[_pump("30", "10")],
+        )
+        assert second.json()["tank_ethanol_pct"] is None
+        # The owner reads the sensor after fill 2: 27.5.
+        r = await client.put(
+            _url(vin, second.json()["id"]),
+            headers=auth_headers,
+            json={"tank_ethanol_confirmed_pct": "27.5"},
+        )
+        assert r.status_code == 200, r.text
+        assert _d(r.json()["tank_ethanol_confirmed_pct"]) == Decimal("27.50")
+        assert _d(r.json()["tank_ethanol_pct"]) == Decimal("27.50")
+        assert r.json()["tank_ethanol_computed_pct"] is None
+        # Next fill computes from it: 30 L at 85 onto 30 L at 27.5 -> 56.25.
+        third = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-05",
+            odometer_km=10600,
+            components=[_pump("30", "85", "E85")],
+        )
+        assert _d(third.json()["tank_ethanol_pct"]) == Decimal("56.25")
+        assert _d(third.json()["tank_ethanol_computed_pct"]) == Decimal("56.25")
+        # Clearing the reading reverts: fill 2 and 3 NULL again (get and list agree).
+        r = await client.put(
+            _url(vin, second.json()["id"]),
+            headers=auth_headers,
+            json={"tank_ethanol_confirmed_pct": None},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["tank_ethanol_confirmed_pct"] is None
+        listed = (await client.get(_url(vin), headers=auth_headers)).json()["records"]
+        assert {row["id"]: row["tank_ethanol_pct"] for row in listed} == {
+            first.json()["id"]: None,
+            second.json()["id"]: None,
+            third.json()["id"]: None,
+        }
+
+    async def test_confirmed_overrides_computed_and_seeds_the_next(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        await _create(client, auth_headers, vin, components=[_pump("60", "10")])
+        # Computed (300 + 1500) / 60 = 30; the sensor says 33.
+        mid = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-03",
+            odometer_km=10300,
+            components=[_pump("30", "50", "OTHER")],
+            tank_ethanol_confirmed_pct="33",
+        )
+        assert mid.status_code == 201, mid.text
+        assert _d(mid.json()["tank_ethanol_pct"]) == Decimal("33.00")
+        assert _d(mid.json()["tank_ethanol_computed_pct"]) == Decimal("30.00")
+        # 30 L at 10 onto 30 L at 33: (990 + 300) / 60 = 21.5
+        last = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-05",
+            odometer_km=10600,
+            components=[_pump("30", "10")],
+        )
+        assert _d(last.json()["tank_ethanol_pct"]) == Decimal("21.50")
+        got = await client.get(_url(vin, mid.json()["id"]), headers=auth_headers)
+        assert _d(got.json()["tank_ethanol_confirmed_pct"]) == Decimal("33.00")
+
+    async def test_confirmed_on_a_missed_fill_seeds_the_next(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        await _create(client, auth_headers, vin, components=[_pump("60", "10")])
+        missed = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-03",
+            odometer_km=10300,
+            missed_fillup=True,
+            tank_ethanol_confirmed_pct="40",
+        )
+        assert missed.status_code == 201, missed.text
+        assert _d(missed.json()["tank_ethanol_pct"]) == Decimal("40.00")
+        assert missed.json()["tank_ethanol_computed_pct"] is None
+        # 30 L at 70 onto 30 L at 40: 55
+        nxt = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-05",
+            odometer_km=10600,
+            components=[_pump("30", "70", "E85")],
+        )
+        assert _d(nxt.json()["tank_ethanol_pct"]) == Decimal("55.00")
+
+    async def test_empty_tank_fill_restarts_the_chain(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        await _create(client, auth_headers, vin, liters="30.000", cost="30.00")
+        empty = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-03",
+            odometer_km=10300,
+            is_full_tank=False,
+            tank_level_before_pct="0",
+            components=[_pump("20", "85", "E85")],
+        )
+        assert _d(empty.json()["tank_ethanol_pct"]) == Decimal("85.00")
+
+    @pytest.mark.parametrize("bad", ["-0.01", "100.01", "33.333"])
+    async def test_out_of_range_or_too_fine_is_422(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle, bad: str
+    ) -> None:
+        vin = own_vehicle.vin
+        r = await _create(
+            client, auth_headers, vin, liters="30.000", tank_ethanol_confirmed_pct=bad
+        )
+        assert r.status_code == 422, r.text
+        ok = await _create(client, auth_headers, vin, liters="30.000")
+        r = await client.put(
+            _url(vin, ok.json()["id"]),
+            headers=auth_headers,
+            json={"tank_ethanol_confirmed_pct": bad},
+        )
+        assert r.status_code == 422, r.text
+
+    @pytest.mark.parametrize("bound", ["0", "100"])
+    async def test_bounds_are_inclusive(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle, bound: str
+    ) -> None:
+        r = await _create(
+            client,
+            auth_headers,
+            own_vehicle.vin,
+            liters="30.000",
+            tank_ethanol_confirmed_pct=bound,
+        )
+        assert r.status_code == 201, r.text
+        assert _d(r.json()["tank_ethanol_confirmed_pct"]) == Decimal(bound)
+
+    @pytest.mark.own_vehicle(fuel_type="Plug-in Hybrid")
+    async def test_not_on_a_kwh_or_propane_record(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        r = await _create(
+            client, auth_headers, vin, kwh="30.000", cost="5.00", tank_ethanol_confirmed_pct="20"
+        )
+        assert r.status_code == 422, r.text
+        r = await _create(
+            client, auth_headers, vin, propane_liters="20.000", tank_ethanol_confirmed_pct="20"
+        )
+        assert r.status_code == 422, r.text
+        # Edit: the merged record is checked.
+        charge = await _create(client, auth_headers, vin, kwh="30.000", cost="5.00")
+        assert charge.status_code == 201, charge.text
+        r = await client.put(
+            _url(vin, charge.json()["id"]),
+            headers=auth_headers,
+            json={"tank_ethanol_confirmed_pct": "20"},
+        )
+        assert r.status_code == 422, r.text
+
+    async def test_read_share_cannot_set_it(
+        self,
+        client: AsyncClient,
+        owned_vehicle: Vehicle,
+        owner_headers: dict[str, str],
+        reader_headers: dict[str, str],
+    ) -> None:
+        vin = owned_vehicle.vin
+        r = await _create(client, owner_headers, vin, liters="30.000")
+        assert r.status_code == 201, r.text
+        record_id = r.json()["id"]
+        try:
+            r = await client.put(
+                _url(vin, record_id),
+                headers=reader_headers,
+                json={"tank_ethanol_confirmed_pct": "30"},
+            )
+            assert r.status_code == 403, r.text
+            got = await client.get(_url(vin, record_id), headers=reader_headers)
+            assert got.status_code == 200 and got.json()["tank_ethanol_confirmed_pct"] is None
+            r = await _create(
+                client, reader_headers, vin, liters="30.000", tank_ethanol_confirmed_pct="30"
+            )
+            assert r.status_code == 403, r.text
+        finally:
+            await client.delete(_url(vin, record_id), headers=owner_headers)
+
+    @pytest.mark.own_vehicle(fuel_type="Plug-in Hybrid")
+    async def test_missed_fill_without_amounts_on_a_phev_is_skipped(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        """F12: a skipped charge (no amounts, no fuel type) doesn't null the petrol chain."""
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "40")
+        await _create(client, auth_headers, vin, components=[_pump("40", "20")])
+        skipped = await _create(
+            client, auth_headers, vin, date="2026-06-02", odometer_km=10100, missed_fillup=True
+        )
+        assert skipped.status_code == 201, skipped.text
+        assert skipped.json()["tank_ethanol_pct"] is None
+        # 20 L at 20 + 20 L at 80 = 50: the chain went on past the skipped record.
+        nxt = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-03",
+            odometer_km=10200,
+            is_full_tank=False,
+            tank_level_before_pct="50",
+            components=[_pump("20", "80", "E85")],
+        )
+        assert _d(nxt.json()["tank_ethanol_pct"]) == Decimal("50.00")
+        # Typed as petrol, the same missed record is a tank fill and nulls the chain.
+        r = await client.put(
+            _url(vin, skipped.json()["id"]),
+            headers=auth_headers,
+            json={"fuel_type_used": "gasoline"},
+        )
+        assert r.status_code == 200, r.text
+        got = await client.get(_url(vin, nxt.json()["id"]), headers=auth_headers)
+        assert got.json()["tank_ethanol_pct"] is None
+
+    async def test_missed_fill_without_amounts_on_a_petrol_car_nulls_the_chain(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "40")
+        await _create(client, auth_headers, vin, components=[_pump("40", "20")])
+        await _create(
+            client, auth_headers, vin, date="2026-06-02", odometer_km=10100, missed_fillup=True
+        )
+        nxt = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-03",
+            odometer_km=10200,
+            is_full_tank=False,
+            tank_level_before_pct="50",
+            components=[_pump("20", "80", "E85")],
+        )
+        assert nxt.json()["tank_ethanol_pct"] is None
+
+
 @pytest_asyncio.fixture
 async def gas_station(db_session: AsyncSession) -> AsyncIterator[Callable[..., Awaitable[int]]]:
     """Make an address-book entry (a gas station unless told otherwise); dropped afterwards."""
@@ -1077,6 +1356,75 @@ class TestBlendPlan:
         r = await client.post(_plan_url(vin), headers=auth_headers, json=body)
         assert r.status_code == 422, r.text
         assert "current_pct" in r.json()["detail"]
+
+    async def test_current_pct_default_prefers_the_sensor_reading(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        """C06 r5: confirmed (source sensor) first, then computed (tank_history), else 422."""
+        vin = own_vehicle.vin
+        await _set_capacity(client, auth_headers, vin, "60")
+        body = {k: v for k, v in TYPED_PLAN.items() if k != "current_pct"}
+        # First fill with fuel left: nothing computed, nothing confirmed -> 422.
+        fill = await _create(client, auth_headers, vin, components=[_pump("30", "10")])
+        r = await client.post(_plan_url(vin), headers=auth_headers, json=body)
+        assert r.status_code == 422 and "current_pct" in r.json()["detail"], r.text
+        # A sensor reading on it: the default, source sensor.
+        r = await client.put(
+            _url(vin, fill.json()["id"]),
+            headers=auth_headers,
+            json={"tank_ethanol_confirmed_pct": "10"},
+        )
+        assert r.status_code == 200, r.text
+        r = await client.post(_plan_url(vin), headers=auth_headers, json=body)
+        assert r.status_code == 200, r.text
+        used = r.json()["inputs_used"]["current_pct"]
+        assert used["source"] == "sensor" and used["fuel_record_id"] == fill.json()["id"]
+        assert _d(used["value"]) == Decimal("10.00")
+        # 30 L at 10 typed in the body: A = 24, B = 6 as with everything typed.
+        assert (_d(r.json()["pump_a_l"]), _d(r.json()["pump_b_l"])) == (
+            Decimal("24.000"),
+            Decimal("6.000"),
+        )
+        # A newer fill computed from it: source tank_history, its computed value.
+        # 30 L at 50 onto 30 L at 10 -> 30.
+        newer = await _create(
+            client,
+            auth_headers,
+            vin,
+            date="2026-06-03",
+            odometer_km=10300,
+            components=[_pump("30", "50", "OTHER")],
+        )
+        r = await client.post(_plan_url(vin), headers=auth_headers, json=body)
+        used = r.json()["inputs_used"]["current_pct"]
+        assert used["source"] == "tank_history" and used["fuel_record_id"] == newer.json()["id"]
+        assert _d(used["value"]) == Decimal("30.00")
+        # The sensor on the newest fill wins over its computed value.
+        await client.put(
+            _url(vin, newer.json()["id"]),
+            headers=auth_headers,
+            json={"tank_ethanol_confirmed_pct": "31.5"},
+        )
+        r = await client.post(_plan_url(vin), headers=auth_headers, json=body)
+        used = r.json()["inputs_used"]["current_pct"]
+        assert used["source"] == "sensor" and _d(used["value"]) == Decimal("31.50")
+        # A typed current % still wins.
+        r = await client.post(_plan_url(vin), headers=auth_headers, json=TYPED_PLAN)
+        assert r.json()["inputs_used"]["current_pct"]["source"] == "request"
+
+    async def test_reachable_within_the_tolerance_at_an_endpoint(
+        self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
+    ) -> None:
+        """C07 r5 (F10): all-A gives 47.50 for a 47.51 target: reachable, like equal pumps."""
+        r = await client.post(
+            _plan_url(own_vehicle.vin),
+            headers=auth_headers,
+            json={**TYPED_PLAN, "target_pct": "47.51"},
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert (body["reachable"], _d(body["result_pct"])) == (True, Decimal("47.50"))
+        assert _d(body["pump_a_l"]) == Decimal("30.000")
 
     async def test_station_without_a_reading_for_the_label_is_missing(
         self,

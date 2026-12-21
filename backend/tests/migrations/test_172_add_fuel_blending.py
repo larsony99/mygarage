@@ -25,10 +25,18 @@ pytestmark = pytest.mark.migrations
 _STEM = "172_add_fuel_blending"
 _VIN = "1HGCM82633A004352"
 _NEW_TABLES = ("fuel_record_components", "station_ethanol_readings")
-_NEW_COLUMNS = {
-    "vehicles": "fuel_tank_capacity_liters",
-    "fuel_records": "tank_level_before_pct",
-}
+_NEW_COLUMNS = (
+    ("vehicles", "fuel_tank_capacity_liters"),
+    ("fuel_records", "tank_level_before_pct"),
+    ("fuel_records", "tank_ethanol_confirmed_pct"),
+)
+
+
+def _new_in(table: str) -> set[str]:
+    """The columns 172 adds to `table`."""
+    return {column for t, column in _NEW_COLUMNS if t == table}
+
+
 _OLD_TABLES = ("users", "address_book", "vehicles", "fuel_records")
 
 
@@ -108,7 +116,7 @@ def _rows(engine: Engine) -> dict[str, list[tuple[Any, ...]]]:
     with engine.connect() as conn:
         for table in _OLD_TABLES:
             columns = [
-                c["name"] for c in insp.get_columns(table) if c["name"] != _NEW_COLUMNS.get(table)
+                c["name"] for c in insp.get_columns(table) if c["name"] not in _new_in(table)
             ]
             order = "vin" if table == "vehicles" else "id"
             rows = conn.execute(text(f"SELECT {', '.join(columns)} FROM {table} ORDER BY {order}"))
@@ -125,7 +133,7 @@ def _old_shape(engine: Engine) -> dict[str, Any]:
             "columns": {
                 c["name"]: (str(c["type"]), c["nullable"], c.get("default"))
                 for c in insp.get_columns(table)
-                if c["name"] != _NEW_COLUMNS.get(table)
+                if c["name"] not in _new_in(table)
             },
             "fks": sorted(str(fk) for fk in insp.get_foreign_keys(table)),
             "indexes": sorted(str(ix) for ix in insp.get_indexes(table)),
@@ -140,12 +148,15 @@ def test_172_adds_the_tables_and_columns(engine_for_migration: tuple[str, Engine
     insp = inspect(engine)
     for table in _NEW_TABLES:
         assert insp.has_table(table), table
-    for table, column in _NEW_COLUMNS.items():
+    for table, column in _NEW_COLUMNS:
         cols = {c["name"]: c for c in insp.get_columns(table)}
         assert cols[column]["nullable"] is True
         assert cols[column].get("default") is None
     with engine.connect() as conn:
         assert conn.execute(text("SELECT tank_level_before_pct FROM fuel_records")).all() == [
+            (None,)
+        ]
+        assert conn.execute(text("SELECT tank_ethanol_confirmed_pct FROM fuel_records")).all() == [
             (None,)
         ]
         assert conn.execute(text("SELECT fuel_tank_capacity_liters FROM vehicles")).all() == [
@@ -186,8 +197,28 @@ def test_172_is_idempotent(engine_for_migration: tuple[str, Engine, str]) -> Non
     mod.upgrade(engine)
     assert _schema_snapshot(engine) == snap
     insp = inspect(engine)
-    for table, column in _NEW_COLUMNS.items():
+    for table, column in _NEW_COLUMNS:
         assert [c["name"] for c in insp.get_columns(table)].count(column) == 1
+
+
+def test_172_adds_the_sensor_column_to_an_earlier_172_shape(
+    engine_for_migration: tuple[str, Engine, str],
+) -> None:
+    """A database migrated by the r2 shape of 172 (no sensor column) gets it on a rerun."""
+    _dialect, engine, _url = engine_for_migration
+    _make_171(engine)
+    mod = load_migration(_STEM)
+    mod.upgrade(engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE fuel_records DROP COLUMN tank_ethanol_confirmed_pct"))
+    shape_before = _old_shape(engine)
+    rows_before = _rows(engine)
+    mod.upgrade(engine)
+    cols = {c["name"]: c for c in inspect(engine).get_columns("fuel_records")}
+    assert cols["tank_ethanol_confirmed_pct"]["nullable"] is True
+    assert cols["tank_ethanol_confirmed_pct"].get("default") is None
+    assert _old_shape(engine) == shape_before
+    assert _rows(engine) == rows_before
 
 
 def test_172_cascades_with_the_fill_up_and_the_station(
@@ -253,7 +284,7 @@ def test_create_all_matches_the_migration(engine_for_migration: tuple[str, Engin
         engine, tables=[t for t in metadata.sorted_tables if t.name not in _NEW_TABLES]
     )
     with engine.begin() as conn:
-        for table, column in _NEW_COLUMNS.items():
+        for table, column in _NEW_COLUMNS:
             conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
     load_migration(_STEM).upgrade(engine)
     migrated = _schema_snapshot(engine)

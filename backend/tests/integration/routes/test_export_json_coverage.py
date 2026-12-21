@@ -304,6 +304,7 @@ SECTIONS = [
                 "fuel_grade",
                 "is_full_tank",
                 "tank_level_before_pct",
+                "tank_ethanol_confirmed_pct",
                 "missed_fillup",
                 "is_hauling",
                 "notes",

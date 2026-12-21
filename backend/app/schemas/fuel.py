@@ -275,6 +275,26 @@ def check_components(
         raise ValueError(COMPONENTS_NOT_WITH_OTHER_FUELS)
 
 
+#: What a sensor-confirmed tank percent on a charge or propane record gets told.
+CONFIRMED_PCT_NOT_ON_OTHER_FUELS = (
+    "A flex-fuel sensor reading belongs on a liquid fill-up, not a kWh or propane record"
+)
+
+
+def check_confirmed_pct(
+    confirmed_pct: object, *, kwh: object, propane_liters: object, tank_size_kg: object
+) -> None:
+    """Raise ValueError when a sensor-confirmed tank % sits on a non-liquid record (C10).
+
+    Shared by create, update (merged record) and both importers. A missed
+    fill-up may carry one: the sensor still reads the tank.
+    """
+    if confirmed_pct is None:
+        return
+    if kwh is not None or propane_liters is not None or tank_size_kg is not None:
+        raise ValueError(CONFIRMED_PCT_NOT_ON_OTHER_FUELS)
+
+
 #: 10,000 hours, past any trip timer an OBC shows and well inside the int4 column
 #: (2,147,483,647), which PostgreSQL's driver answered with a 500 past its top.
 OBC_TRIP_DURATION_MAX_S = 36_000_000
@@ -497,6 +517,17 @@ class FuelRecordBase(BaseModel):
         le=100,
         decimal_places=2,
     )
+    tank_ethanol_confirmed_pct: Decimal | None = Field(
+        default=None,
+        description=(
+            "The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after "
+            "this fill-up. Optional; overrides the computed tank percent for this fill-up "
+            "and seeds the next one. Not allowed on a kWh or propane record"
+        ),
+        ge=0,
+        le=100,
+        decimal_places=2,
+    )
     missed_fillup: bool = Field(default=False, description="Skipped recording a fill-up")
     is_hauling: bool = Field(
         default=False, description="Vehicle was towing/hauling during this fuel cycle"
@@ -687,6 +718,17 @@ class FuelRecordCreate(FuelRecordBase):
         return self
 
     @model_validator(mode="after")
+    def _confirmed_pct_on_a_liquid_fill(self) -> FuelRecordCreate:
+        """A flex-fuel sensor reading only on a liquid (or missed) fill-up (C10)."""
+        check_confirmed_pct(
+            self.tank_ethanol_confirmed_pct,
+            kwh=self.kwh,
+            propane_liters=self.propane_liters,
+            tank_size_kg=self.tank_size_kg,
+        )
+        return self
+
+    @model_validator(mode="after")
     def _require_odometer_and_fuel_amount(self) -> FuelRecordCreate:
         """Reject fill-ups with no odometer or no fuel-amount data.
 
@@ -826,6 +868,17 @@ class FuelRecordUpdate(BaseModel):
     tank_level_before_pct: Decimal | None = Field(
         default=None,
         description="Fuel gauge before filling, 0-100 %; only a partial fill-up needs it",
+        ge=0,
+        le=100,
+        decimal_places=2,
+    )
+    tank_ethanol_confirmed_pct: Decimal | None = Field(
+        default=None,
+        description=(
+            "The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after "
+            "this fill-up. Optional; overrides the computed tank percent for this fill-up "
+            "and seeds the next one. Not allowed on a kWh or propane record"
+        ),
         ge=0,
         le=100,
         decimal_places=2,
@@ -1075,6 +1128,14 @@ class FuelRecordResponse(FuelRecordBase):
         default=None,
         description="Fuel gauge before filling, 0-100 %; only a partial fill-up needs it",
     )
+    tank_ethanol_confirmed_pct: Decimal | None = Field(
+        default=None,
+        description=(
+            "The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after "
+            "this fill-up. Optional; overrides the computed tank percent for this fill-up "
+            "and seeds the next one. Not allowed on a kWh or propane record"
+        ),
+    )
     components: list[FuelRecordComponentResponse] = Field(
         default_factory=list,
         description="A blended fill-up's pumps in order; empty for a single-fuel fill-up",
@@ -1089,10 +1150,20 @@ class FuelRecordResponse(FuelRecordBase):
     tank_ethanol_pct: Decimal | None = Field(
         default=None,
         description=(
-            "The tank's ethanol percent right after this fill-up, carried fill to fill "
-            "from the percents entered on each fill's pumps and recomputed on every read. "
-            "Null without a vehicle tank capacity, on a missed fill-up, a fill-up with no "
-            "ethanol percent entered, or a partial fill-up without a gauge reading"
+            "The tank's ethanol percent right after this fill-up: "
+            "tank_ethanol_confirmed_pct when set, else tank_ethanol_computed_pct. The "
+            "value the next fill-up's computation starts from"
+        ),
+    )
+    tank_ethanol_computed_pct: Decimal | None = Field(
+        default=None,
+        description=(
+            "The tank's ethanol percent right after this fill-up as computed from the "
+            "previous fill-up's tank percent and the percents entered on this fill's pumps, "
+            "recomputed on every read. Null without a vehicle tank capacity, on a missed "
+            "fill-up, a fill-up with no ethanol percent entered, a partial fill-up without "
+            "a gauge reading, or when fuel was left in the tank and the previous fill-up "
+            "has no tank percent (the app never assumes the leftover fuel's percent)"
         ),
     )
 
@@ -1233,7 +1304,9 @@ class BlendPlanRequest(BaseModel):
         return self
 
 
-BlendInputSource = Literal["request", "gauge", "vehicle", "tank_history", "station_reading"]
+BlendInputSource = Literal[
+    "request", "gauge", "vehicle", "sensor", "tank_history", "station_reading"
+]
 
 
 class BlendPlanInputUsed(BaseModel):
@@ -1243,12 +1316,13 @@ class BlendPlanInputUsed(BaseModel):
     source: BlendInputSource = Field(
         description=(
             "request = typed; gauge = current_level_pct x capacity; vehicle = its tank "
-            "capacity; tank_history = the newest fill's tank %; station_reading = the "
-            "station's newest reading for the pump's label"
+            "capacity; sensor = the newest fill's flex-fuel sensor reading; tank_history = "
+            "the newest fill's computed tank %; station_reading = the station's newest "
+            "reading for the pump's label"
         )
     )
     fuel_record_id: int | None = Field(
-        default=None, description="The fill-up a tank_history value came from"
+        default=None, description="The fill-up a sensor or tank_history value came from"
     )
     reading_id: int | None = Field(
         default=None, description="The station reading a station_reading value came from"
@@ -1270,7 +1344,7 @@ class BlendPlanInputsUsed(BaseModel):
 class BlendPlanResponse(BaseModel):
     """How much of each pump fills the tank to full (C06, C07)."""
 
-    reachable: bool = Field(description="Whether the target can be hit within 0.01 points")
+    reachable: bool = Field(description="Whether result_pct is within 0.01 points of the target")
     fill_l: Decimal = Field(description="Fuel that fills the tank, liters")
     pump_a_l: Decimal = Field(description="From pump A, liters")
     pump_b_l: Decimal = Field(description="From pump B, liters; pump_a_l + pump_b_l == fill_l")

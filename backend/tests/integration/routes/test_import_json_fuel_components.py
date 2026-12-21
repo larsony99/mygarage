@@ -6,6 +6,8 @@ parent lands with the values it was exported with. A v10 file (no components)
 imports as before.
 """
 
+import csv
+import io
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -48,6 +50,7 @@ _PARENT_FIELDS = (
     "fuel_grade",
     "is_full_tank",
     "tank_level_before_pct",
+    "tank_ethanol_confirmed_pct",
     "blend_ethanol_pct",
     "notes",
 )
@@ -137,6 +140,7 @@ async def test_v11_round_trip_keeps_parent_and_components(
             "odometer_km": 1300,
             "is_full_tank": False,
             "tank_level_before_pct": "40",
+            "tank_ethanol_confirmed_pct": "41.5",
             "components": [{**E85, "liters": "12.000"}],
         },
         {"date": "2026-06-09", "odometer_km": 1600, "liters": "35.000", "cost": "40.00"},
@@ -163,6 +167,8 @@ async def test_v11_round_trip_keeps_parent_and_components(
         "ethanol_source": "tester",
     }
     assert rows[1]["tank_level_before_pct"] == 40.0
+    assert rows[1]["tank_ethanol_confirmed_pct"] == 41.5
+    assert rows[0]["tank_ethanol_confirmed_pct"] is None
 
     target = await make_vehicle()
     result = await _import(client, auth_headers, target, exported)
@@ -286,3 +292,89 @@ async def test_a_v10_file_imports_as_before(
     assert fill["components"] == []
     assert fill["blend_ethanol_pct"] is None
     assert fill["tank_level_before_pct"] is None
+    assert fill["tank_ethanol_confirmed_pct"] is None
+
+
+async def test_v11_sensor_reading_on_a_kwh_row_is_a_row_error(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    make_vehicle: Callable[[], Awaitable[str]],
+) -> None:
+    """C10 r5: the import refuses what the API refuses (a sensor % on a charge)."""
+    target = await make_vehicle()
+    payload = {
+        "export_version": "11",
+        "units": "metric",
+        "fuel_records": [
+            {
+                "date": "2026-06-01",
+                "odometer_km": "1000.00",
+                "kwh": "30.000",
+                "cost": "5.00",
+                "is_full_tank": True,
+                "tank_ethanol_confirmed_pct": "20",
+            },
+            {
+                "date": "2026-06-02",
+                "odometer_km": "1100.00",
+                "liters": "30.000",
+                "is_full_tank": True,
+                "tank_ethanol_confirmed_pct": "120",
+            },
+            {
+                "date": "2026-06-03",
+                "odometer_km": "1200.00",
+                "missed_fillup": True,
+                "is_full_tank": True,
+                "tank_ethanol_confirmed_pct": "35.25",
+            },
+        ],
+    }
+    result = await _import(client, auth_headers, target, payload)
+    assert result["fuel_records"]["success_count"] == 1, result
+    (fill,) = await _fills(client, auth_headers, target)
+    assert fill["missed_fillup"] is True
+    assert Decimal(fill["tank_ethanol_confirmed_pct"]) == Decimal("35.25")
+    assert Decimal(fill["tank_ethanol_pct"]) == Decimal("35.25")
+
+
+async def test_csv_round_trip_keeps_the_sensor_reading(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    make_vehicle: Callable[[], Awaitable[str]],
+) -> None:
+    """C13 r5: `Tank Ethanol Confirmed (%)` goes out in the v10 fuel CSV and imports back."""
+    source = await make_vehicle()
+    for payload in (
+        {"date": "2026-06-01", "odometer_km": 1000, "liters": "30.000", "cost": "30.00"},
+        {
+            "date": "2026-06-05",
+            "odometer_km": 1300,
+            "components": [E85],
+            "tank_ethanol_confirmed_pct": "62.75",
+        },
+    ):
+        r = await client.post(
+            f"/api/vehicles/{source}/fuel",
+            headers=auth_headers,
+            json={"vin": source, "is_full_tank": True, **payload},
+        )
+        assert r.status_code == 201, r.text
+    r = await client.get(
+        f"/api/export/vehicles/{source}/fuel/csv?units=metric", headers=auth_headers
+    )
+    assert r.status_code == 200, r.text
+    rows = sorted(csv.DictReader(io.StringIO(r.text)), key=lambda x: x["Date"])
+    assert [row["Tank Ethanol Confirmed (%)"] for row in rows] == ["", "62.75"]
+    assert rows[0]["units_version"] == "10"
+
+    target = await make_vehicle()
+    r = await client.post(
+        f"/api/import/vehicles/{target}/fuel/csv",
+        headers=auth_headers,
+        files={"file": ("fuel.csv", r.text.encode(), "text/csv")},
+        data={"skip_duplicates": "true"},
+    )
+    assert r.status_code == 200, r.text
+    fills = await _fills(client, auth_headers, target)
+    assert [f["tank_ethanol_confirmed_pct"] for f in fills] == [None, "62.75"]

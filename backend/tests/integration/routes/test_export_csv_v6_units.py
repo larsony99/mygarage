@@ -146,6 +146,7 @@ _FUEL_HEADERS_METRIC = [
     "Battery SOH (%)",
     "Blend Ethanol (%)",
     "Tank Level Before (%)",
+    "Tank Ethanol Confirmed (%)",
     "Notes",
 ]
 
@@ -190,6 +191,7 @@ _FUEL_HEADERS_UK_IMPERIAL = [
     "Battery SOH (%)",
     "Blend Ethanol (%)",
     "Tank Level Before (%)",
+    "Tank Ethanol Confirmed (%)",
     "Notes",
 ]
 

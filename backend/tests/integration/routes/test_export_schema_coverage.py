@@ -125,6 +125,7 @@ EXPORT_COVERAGE_SPECS: list[ExportCoverageSpec] = [
             "Charge Location": "charge_location",
             "Battery SOH (%)": "battery_soh_pct",
             "Tank Level Before (%)": "tank_level_before_pct",
+            "Tank Ethanol Confirmed (%)": "tank_ethanol_confirmed_pct",
             "Notes": "notes",
         },
         exclude={

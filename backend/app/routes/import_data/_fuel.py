@@ -60,6 +60,7 @@ from app.schemas.fuel import (
     _validate_octane,
     _validate_octane_scale,
     check_components,
+    check_confirmed_pct,
 )
 from app.services.fuel_blend import blend_totals
 from app.services.fuel_service import component_rows, parts_of
@@ -246,6 +247,7 @@ def _fuel_record_from_json(
     soc_end_pct = _json_decimal(row, "soc_end_pct")
     battery_soh_pct = _json_decimal(row, "battery_soh_pct")
     tank_level_before_pct = _json_decimal(row, "tank_level_before_pct")
+    tank_ethanol_confirmed_pct = _json_decimal(row, "tank_ethanol_confirmed_pct")
     cost = _json_decimal(row, "cost")
     rebate = _json_decimal(row, "rebate")
     outside_temp_c = _json_decimal(row, "outside_temp_c")
@@ -265,6 +267,7 @@ def _fuel_record_from_json(
         soc_end_pct=soc_end_pct,
         battery_soh_pct=battery_soh_pct,
         tank_level_before_pct=tank_level_before_pct,
+        tank_ethanol_confirmed_pct=tank_ethanol_confirmed_pct,
         cost=cost,
         rebate=rebate,
         price_per_unit=price_per_unit,
@@ -273,6 +276,15 @@ def _fuel_record_from_json(
         obc_avg_speed_kmh=obc_avg_speed_kmh,
         obc_trip_duration_s=obc_trip_duration_s,
     )
+    try:
+        check_confirmed_pct(
+            tank_ethanol_confirmed_pct,
+            kwh=kwh,
+            propane_liters=propane_liters,
+            tank_size_kg=tank_size_kg,
+        )
+    except ValueError as e:
+        raise _RowError(str(e)) from None
     price_basis = _in_vocabulary(
         _blank_to_none(row.get("price_basis")), "price_basis", PRICE_BASIS_VALUES
     ) or _derive_price_basis(price_per_unit, liters=liters, propane_liters=propane_liters, kwh=kwh)
@@ -331,6 +343,7 @@ def _fuel_record_from_json(
         ),
         battery_soh_pct=battery_soh_pct,
         tank_level_before_pct=tank_level_before_pct,
+        tank_ethanol_confirmed_pct=tank_ethanol_confirmed_pct,
         cost=cost,
         rebate=rebate,
         price_per_unit=price_per_unit,

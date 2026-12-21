@@ -145,11 +145,13 @@ limiter = Limiter(key_func=get_remote_address)
 # - CSV "10" / JSON "11": fuel blending (migration 172). A JSON fuel row
 #   nests its `components` (one per pump: position, liters, price_per_unit,
 #   gross cost, pump_label, ethanol_pct, ethanol_source) and carries
-#   `tank_level_before_pct`; the vehicle carries `fuel_tank_capacity_liters`.
+#   `tank_level_before_pct` and `tank_ethanol_confirmed_pct` (the flex-fuel
+#   sensor's tank %); the vehicle carries `fuel_tank_capacity_liters`.
 #   A v11 import recomputes a blended row's totals from its components the
 #   way the API does. The fuel CSV stays one row per fill-up with the totals
-#   and adds `Blend Ethanol (%)` (derived, never read back) and
-#   `Tank Level Before (%)`; components travel only in the JSON. Station
+#   and adds `Blend Ethanol (%)` (derived, never read back),
+#   `Tank Level Before (%)` and `Tank Ethanol Confirmed (%)`; components
+#   travel only in the JSON. Station
 #   ethanol readings travel only in the full backup. An older file imports
 #   as before.
 CSV_SCHEMA_VERSION = "10"
@@ -754,6 +756,7 @@ async def export_fuel_records_csv(
         "Battery SOH (%)",
         "Blend Ethanol (%)",
         "Tank Level Before (%)",
+        "Tank Ethanol Confirmed (%)",
         "Notes",
     ]
 
@@ -816,6 +819,7 @@ async def export_fuel_records_csv(
                 f"{record.battery_soh_pct:.1f}" if record.battery_soh_pct is not None else "",
                 _pct_cell(blend_ethanol_pct(parts_of(record.components))),
                 _pct_cell(record.tank_level_before_pct),
+                _pct_cell(record.tank_ethanol_confirmed_pct),
                 record.notes or "",
             ]
         )

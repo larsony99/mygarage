@@ -1,4 +1,4 @@
-"""Fuel blending: fill-up components, station ethanol readings, tank capacity and gauge.
+"""Fuel blending: fill-up components, station ethanol readings, tank capacity, gauge, sensor %.
 
 Creates two tables:
 
@@ -8,8 +8,10 @@ Creates two tables:
   station's pump, FK address_book ON DELETE CASCADE, created_by FK users ON
   DELETE SET NULL.
 
-Adds two nullable columns with no default: vehicles.fuel_tank_capacity_liters
-NUMERIC(6,2) and fuel_records.tank_level_before_pct NUMERIC(5,2).
+Adds three nullable columns with no default: vehicles.fuel_tank_capacity_liters
+NUMERIC(6,2), fuel_records.tank_level_before_pct NUMERIC(5,2) and
+fuel_records.tank_ethanol_confirmed_pct NUMERIC(5,2) (the tank's ethanol percent
+the flex-fuel sensor showed after the fill).
 
 Additive only: no existing column, index or row changes, so the pre-feature
 image still runs on a migrated database, and the rollback is the pre-upgrade
@@ -37,11 +39,12 @@ _READINGS = "station_ethanol_readings"
 _COMPONENTS_INDEX = "idx_fuel_record_components_record"
 _READINGS_INDEX = "idx_station_ethanol_readings_lookup"
 
-#: table -> (column, DDL type) added when the table lacks it.
-_NEW_COLUMNS: dict[str, tuple[str, str]] = {
-    "vehicles": ("fuel_tank_capacity_liters", "NUMERIC(6, 2)"),
-    "fuel_records": ("tank_level_before_pct", "NUMERIC(5, 2)"),
-}
+#: (table, column, DDL type) added when the table lacks the column.
+_NEW_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("vehicles", "fuel_tank_capacity_liters", "NUMERIC(6, 2)"),
+    ("fuel_records", "tank_level_before_pct", "NUMERIC(5, 2)"),
+    ("fuel_records", "tank_ethanol_confirmed_pct", "NUMERIC(5, 2)"),
+)
 
 
 def _get_fallback_engine() -> Engine:
@@ -100,7 +103,7 @@ def _create_readings(conn: Connection, pk: str, ts: str) -> None:
 
 
 def upgrade(engine: Engine | None = None) -> None:
-    """Create the fuel blending tables and add the two nullable columns."""
+    """Create the fuel blending tables and add the three nullable columns."""
     if engine is None:
         # Run standalone: it builds its own engine, so it closes it too.
         engine = _get_fallback_engine()
@@ -113,12 +116,12 @@ def upgrade(engine: Engine | None = None) -> None:
     ts = "TIMESTAMP" if is_pg else "DATETIME"
 
     inspector = inspect(engine)
-    missing_columns = {
-        table: spec
-        for table, spec in _NEW_COLUMNS.items()
+    missing_columns = [
+        (table, column, ddl_type)
+        for table, column, ddl_type in _NEW_COLUMNS
         if inspector.has_table(table)
-        and spec[0] not in {c["name"] for c in inspector.get_columns(table)}
-    }
+        and column not in {c["name"] for c in inspector.get_columns(table)}
+    ]
     make_components = inspector.has_table("fuel_records") and not inspector.has_table(_COMPONENTS)
     make_readings = (
         inspector.has_table("address_book")
@@ -127,7 +130,7 @@ def upgrade(engine: Engine | None = None) -> None:
     )
 
     with engine.begin() as conn:
-        for table, (column, ddl_type) in missing_columns.items():
+        for table, column, ddl_type in missing_columns:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}"))
             logger.info("172: added %s.%s", table, column)
         if make_components:

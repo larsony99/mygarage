@@ -38,6 +38,7 @@ ADDED_AFTER_136: frozenset[str] = frozenset(
         # Migration 172, fuel blending.
         "vehicles.fuel_tank_capacity_liters",
         "fuel_records.tank_level_before_pct",
+        "fuel_records.tank_ethanol_confirmed_pct",
         "fuel_record_components.liters",
         "fuel_record_components.price_per_unit",
         "fuel_record_components.cost",

@@ -9397,7 +9397,7 @@ export interface components {
         BlendPlanInputUsed: {
             /**
              * Fuel Record Id
-             * @description The fill-up a tank_history value came from
+             * @description The fill-up a sensor or tank_history value came from
              */
             fuel_record_id?: number | null;
             /**
@@ -9412,10 +9412,10 @@ export interface components {
             reading_id?: number | null;
             /**
              * Source
-             * @description request = typed; gauge = current_level_pct x capacity; vehicle = its tank capacity; tank_history = the newest fill's tank %; station_reading = the station's newest reading for the pump's label
+             * @description request = typed; gauge = current_level_pct x capacity; vehicle = its tank capacity; sensor = the newest fill's flex-fuel sensor reading; tank_history = the newest fill's computed tank %; station_reading = the station's newest reading for the pump's label
              * @enum {string}
              */
-            source: "request" | "gauge" | "vehicle" | "tank_history" | "station_reading";
+            source: "request" | "gauge" | "vehicle" | "sensor" | "tank_history" | "station_reading";
             /** Value */
             value: string;
         };
@@ -9519,7 +9519,7 @@ export interface components {
             pump_b_l: string;
             /**
              * Reachable
-             * @description Whether the target can be hit within 0.01 points
+             * @description Whether result_pct is within 0.01 points of the target
              */
             reachable: boolean;
             /**
@@ -12441,6 +12441,11 @@ export interface components {
              */
             station_name_freetext?: string | null;
             /**
+             * Tank Ethanol Confirmed Pct
+             * @description The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after this fill-up. Optional; overrides the computed tank percent for this fill-up and seeds the next one. Not allowed on a kWh or propane record
+             */
+            tank_ethanol_confirmed_pct?: number | string | null;
+            /**
              * Tank Level Before Pct
              * @description Fuel gauge before filling, 0-100 %; only a partial fill-up needs it
              */
@@ -12741,8 +12746,18 @@ export interface components {
              */
             station_name_freetext?: string | null;
             /**
+             * Tank Ethanol Computed Pct
+             * @description The tank's ethanol percent right after this fill-up as computed from the previous fill-up's tank percent and the percents entered on this fill's pumps, recomputed on every read. Null without a vehicle tank capacity, on a missed fill-up, a fill-up with no ethanol percent entered, a partial fill-up without a gauge reading, or when fuel was left in the tank and the previous fill-up has no tank percent (the app never assumes the leftover fuel's percent)
+             */
+            tank_ethanol_computed_pct?: string | null;
+            /**
+             * Tank Ethanol Confirmed Pct
+             * @description The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after this fill-up. Optional; overrides the computed tank percent for this fill-up and seeds the next one. Not allowed on a kWh or propane record
+             */
+            tank_ethanol_confirmed_pct?: string | null;
+            /**
              * Tank Ethanol Pct
-             * @description The tank's ethanol percent right after this fill-up, carried fill to fill from the percents entered on each fill's pumps and recomputed on every read. Null without a vehicle tank capacity, on a missed fill-up, a fill-up with no ethanol percent entered, or a partial fill-up without a gauge reading
+             * @description The tank's ethanol percent right after this fill-up: tank_ethanol_confirmed_pct when set, else tank_ethanol_computed_pct. The value the next fill-up's computation starts from
              */
             tank_ethanol_pct?: string | null;
             /**
@@ -12917,6 +12932,11 @@ export interface components {
             station_address_book_id?: number | null;
             /** Station Name Freetext */
             station_name_freetext?: string | null;
+            /**
+             * Tank Ethanol Confirmed Pct
+             * @description The tank's ethanol percent, 0-100, the car's flex-fuel sensor showed after this fill-up. Optional; overrides the computed tank percent for this fill-up and seeds the next one. Not allowed on a kWh or propane record
+             */
+            tank_ethanol_confirmed_pct?: number | string | null;
             /**
              * Tank Level Before Pct
              * @description Fuel gauge before filling, 0-100 %; only a partial fill-up needs it

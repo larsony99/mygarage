@@ -326,7 +326,8 @@ _FUEL_V8_CUSTOM = (
 )
 
 # v10 (fuel blending, migration 172): v8's columns plus Octane Scale and Fuel
-# Grade, then `Blend Ethanol (%)` and `Tank Level Before (%)` before Notes.
+# Grade, then `Blend Ethanol (%)`, `Tank Level Before (%)` and `Tank Ethanol
+# Confirmed (%)` before Notes.
 _FUEL_V10_METRIC = (
     "units_version,unit_system,Date,Filled At,Odometer (km),Engine Hours,Volume (L),"
     "Propane Volume (L),Tank Size (kg),Tank Quantity,kWh,Price Per Unit (L),"
@@ -334,7 +335,7 @@ _FUEL_V10_METRIC = (
     "Octane,Octane Scale,Diesel Grade,Fuel Grade,Station ID,Station,Driver ID,Driver,"
     "Payment Method,Trip Type,Outside Temp (c),OBC Economy (l_100km),OBC Avg Speed (kmh),"
     "OBC Trip Duration (s),SOC Start (%),SOC End (%),Charge Level,Charge Location,"
-    "Battery SOH (%),Blend Ethanol (%),Tank Level Before (%),Notes"
+    "Battery SOH (%),Blend Ethanol (%),Tank Level Before (%),Tank Ethanol Confirmed (%),Notes"
 )
 
 
@@ -1009,13 +1010,14 @@ CORPUS: Mapping[str, Shape] = {
         # the row lands as a single-fuel fill-up with the totals.
         row=(
             "10,metric,2026-04-14,,12000.00,,50.000,,,,,0.8540,per_volume,,42.70,No,No,No,"
-            "e85,,,,,,,,,,,,,,,,,,,,46.00,22.50,"
+            "e85,,,,,,,,,,,,,,,,,,,,46.00,22.50,31.00,"
         ),
         expected={
             "liters": "50.000",
             "price_per_unit": "0.8540",
             "cost": "42.70",
             "tank_level_before_pct": "22.50",
+            "tank_ethanol_confirmed_pct": "31.00",
             "fuel_grade": None,
         },
     ),

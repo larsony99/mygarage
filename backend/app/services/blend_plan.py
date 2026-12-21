@@ -23,10 +23,11 @@ from app.schemas.fuel import (
 )
 from app.services.fuel_blend import (
     LITERS_STEP,
+    PCT_STEP,
     newest_tank_fill,
     plan_fill_to_full,
     q,
-    tank_ethanol_pcts,
+    tank_ethanol_chain,
 )
 from app.services.fuel_service import vehicle_tank_fills
 from app.utils.gas_station import is_gas_station
@@ -108,11 +109,19 @@ async def plan_blend(db: AsyncSession, vin: str, body: BlendPlanRequest) -> Blen
     if body.current_pct is not None:
         current_pct = _typed(body.current_pct)
     else:
+        # The newest liquid fill's effective tank % (C06 r5): its flex-fuel
+        # sensor reading when set, else its computed value.
         newest = newest_tank_fill(fills)
-        tank = tank_ethanol_pcts(fills, capacity).get(newest.id) if newest is not None else None
-        if newest is not None and tank is not None:
+        tank = tank_ethanol_chain(fills, capacity).get(newest.id) if newest is not None else None
+        if newest is not None and newest.confirmed_pct is not None:
             current_pct = BlendPlanInputUsed(
-                value=tank, source="tank_history", fuel_record_id=newest.id
+                value=q(Decimal(newest.confirmed_pct), PCT_STEP),
+                source="sensor",
+                fuel_record_id=newest.id,
+            )
+        elif newest is not None and tank is not None and tank.computed is not None:
+            current_pct = BlendPlanInputUsed(
+                value=tank.computed, source="tank_history", fuel_record_id=newest.id
             )
         else:
             missing.append("current_pct")

@@ -82,6 +82,9 @@ class FuelRecord(Base):
     # Fuel gauge before filling, 0-100 % (migration 172). Only a partial
     # fill-up needs it, to know how much fuel was already in the tank.
     tank_level_before_pct: Mapped[Decimal | None] = mapped_column(ScaledNumeric(5, 2))
+    # The tank's ethanol %, 0-100, the flex-fuel sensor showed after this fill
+    # (migration 172). Overrides the computed tank % and seeds the next fill's.
+    tank_ethanol_confirmed_pct: Mapped[Decimal | None] = mapped_column(ScaledNumeric(5, 2))
     missed_fillup: Mapped[bool] = mapped_column(Boolean, default=False)
     is_hauling: Mapped[bool] = mapped_column(
         Boolean,
