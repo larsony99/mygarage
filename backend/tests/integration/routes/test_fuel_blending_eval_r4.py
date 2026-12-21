@@ -134,7 +134,7 @@ class TestChain:
         await _cap(client, h, vin, None)
         assert set((await _tanks(client, h, vin)).values()) == {None}
         await _cap(client, h, vin, "50")
-        assert (await _tanks(client, h, vin))[f1] == D("20.00")
+        assert await _tanks(client, h, vin) == {f4: None, f3: None, f1: D("20.00")}
 
     async def test_same_date_ordered_by_time_then_odometer(
         self, client: AsyncClient, auth_headers: dict[str, str], own_vehicle: Vehicle
