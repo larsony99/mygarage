@@ -1,6 +1,6 @@
-"""Migration 174: fuel blending tables and columns, additive only (C05, C23).
+"""Migration 175: fuel blending tables and columns, additive only (C05, C23).
 
-Starts from a pre-174 schema WITHOUT the new tables and columns (create_all of
+Starts from a pre-175 schema WITHOUT the new tables and columns (create_all of
 today's models would make the migration a no-op; see tests/migrations/_baseline.py).
 Parameterised over SQLite and PostgreSQL via `engine_for_migration`.
 """
@@ -22,7 +22,7 @@ from tests.migrations.test_schema_parity import _reset, _schema_snapshot
 
 pytestmark = pytest.mark.migrations
 
-_STEM = "174_add_fuel_blending"
+_STEM = "175_add_fuel_blending"
 _VIN = "1HGCM82633A004352"
 _NEW_TABLES = ("fuel_record_components", "station_ethanol_readings")
 _NEW_COLUMNS = (
@@ -33,7 +33,7 @@ _NEW_COLUMNS = (
 
 
 def _new_in(table: str) -> set[str]:
-    """The columns 174 adds to `table`."""
+    """The columns 175 adds to `table`."""
     return {column for t, column in _NEW_COLUMNS if t == table}
 
 
@@ -110,7 +110,7 @@ def _make_171(engine: Engine) -> None:
 
 
 def _rows(engine: Engine) -> dict[str, list[tuple[Any, ...]]]:
-    """Every pre-174 column of every seeded row, by table."""
+    """Every pre-175 column of every seeded row, by table."""
     out: dict[str, list[tuple[Any, ...]]] = {}
     insp = inspect(engine)
     with engine.connect() as conn:
@@ -125,7 +125,7 @@ def _rows(engine: Engine) -> dict[str, list[tuple[Any, ...]]]:
 
 
 def _old_shape(engine: Engine) -> dict[str, Any]:
-    """Columns (type, nullability, default), FKs and indexes of the pre-174 tables."""
+    """Columns (type, nullability, default), FKs and indexes of the pre-175 tables."""
     insp = inspect(engine)
     shape: dict[str, Any] = {}
     for table in _OLD_TABLES:
@@ -141,7 +141,7 @@ def _old_shape(engine: Engine) -> dict[str, Any]:
     return shape
 
 
-def test_174_adds_the_tables_and_columns(engine_for_migration: tuple[str, Engine, str]) -> None:
+def test_175_adds_the_tables_and_columns(engine_for_migration: tuple[str, Engine, str]) -> None:
     _dialect, engine, _url = engine_for_migration
     _make_171(engine)
     load_migration(_STEM).upgrade(engine)
@@ -172,7 +172,7 @@ def test_174_adds_the_tables_and_columns(engine_for_migration: tuple[str, Engine
     ]
 
 
-def test_174_changes_no_existing_column_index_or_row(
+def test_175_changes_no_existing_column_index_or_row(
     engine_for_migration: tuple[str, Engine, str],
 ) -> None:
     _dialect, engine, _url = engine_for_migration
@@ -188,7 +188,7 @@ def test_174_changes_no_existing_column_index_or_row(
     assert _rows(engine) == rows_before
 
 
-def test_174_is_idempotent(engine_for_migration: tuple[str, Engine, str]) -> None:
+def test_175_is_idempotent(engine_for_migration: tuple[str, Engine, str]) -> None:
     _dialect, engine, _url = engine_for_migration
     _make_171(engine)
     mod = load_migration(_STEM)
@@ -201,10 +201,10 @@ def test_174_is_idempotent(engine_for_migration: tuple[str, Engine, str]) -> Non
         assert [c["name"] for c in insp.get_columns(table)].count(column) == 1
 
 
-def test_174_adds_the_sensor_column_to_an_earlier_174_shape(
+def test_175_adds_the_sensor_column_to_an_earlier_175_shape(
     engine_for_migration: tuple[str, Engine, str],
 ) -> None:
-    """A database migrated by the r2 shape of 174 (no sensor column) gets it on a rerun."""
+    """A database migrated by the r2 shape of 175 (no sensor column) gets it on a rerun."""
     _dialect, engine, _url = engine_for_migration
     _make_171(engine)
     mod = load_migration(_STEM)
@@ -221,7 +221,7 @@ def test_174_adds_the_sensor_column_to_an_earlier_174_shape(
     assert _rows(engine) == rows_before
 
 
-def test_174_cascades_with_the_fill_up_and_the_station(
+def test_175_cascades_with_the_fill_up_and_the_station(
     engine_for_migration: tuple[str, Engine, str],
 ) -> None:
     _dialect, engine, _url = engine_for_migration
@@ -261,7 +261,7 @@ def test_174_cascades_with_the_fill_up_and_the_station(
         assert conn.execute(text("SELECT COUNT(*) FROM station_ethanol_readings")).scalar_one() == 0
 
 
-def test_174_skips_missing_parents(engine_for_migration: tuple[str, Engine, str]) -> None:
+def test_175_skips_missing_parents(engine_for_migration: tuple[str, Engine, str]) -> None:
     _dialect, engine, _url = engine_for_migration
     load_migration(_STEM).upgrade(engine)
     insp = inspect(engine)
@@ -270,9 +270,9 @@ def test_174_skips_missing_parents(engine_for_migration: tuple[str, Engine, str]
 
 
 def test_create_all_matches_the_migration(engine_for_migration: tuple[str, Engine, str]) -> None:
-    """Today's models minus 174's objects, then 174, equals create_all of today's models.
+    """Today's models minus 175's objects, then 175, equals create_all of today's models.
 
-    Parity can't see this: its migrated DB runs create_all first, so 174 is a no-op there.
+    Parity can't see this: its migrated DB runs create_all first, so 175 is a no-op there.
     """
     dialect, engine, _url = engine_for_migration
     metadata = _metadata()
@@ -297,5 +297,5 @@ def test_create_all_matches_the_migration(engine_for_migration: tuple[str, Engin
     assert not diffs, "\n".join(diffs)
 
 
-def test_174_is_fatal() -> None:
+def test_175_is_fatal() -> None:
     assert load_migration(_STEM).FATAL is True

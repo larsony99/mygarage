@@ -325,7 +325,7 @@ _FUEL_V8_CUSTOM = (
     "SOC Start (%),SOC End (%),Charge Level,Charge Location,Battery SOH (%),Notes"
 )
 
-# v10 (fuel blending, migration 174): v8's columns plus Octane Scale and Fuel
+# v10 (fuel blending, migration 175): v8's columns plus Octane Scale and Fuel
 # Grade, then `Blend Ethanol (%)`, `Tank Level Before (%)` and `Tank Ethanol
 # Confirmed (%)` before Notes.
 _FUEL_V10_METRIC = (
@@ -1003,7 +1003,7 @@ CORPUS: Mapping[str, Shape] = {
     ),
     "fuel-v10-metric-blend": Shape(
         pair="fuel",
-        evidence="feat/fuel-blending (migration 174)",
+        evidence="feat/fuel-blending (migration 175)",
         header=_FUEL_V10_METRIC,
         # A blended fill-up's CSV row: the totals only. Blend Ethanol (%) is
         # derived from components the CSV doesn't carry, so it isn't read back;

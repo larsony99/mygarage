@@ -171,7 +171,7 @@ class Vehicle(Base):
     )
     # DEF tracking
     def_tank_capacity_liters: Mapped[Decimal | None] = mapped_column(ScaledNumeric(6, 2))
-    # Fuel tank capacity (migration 174), for ethanol blending.
+    # Fuel tank capacity (migration 175), for ethanol blending.
     fuel_tank_capacity_liters: Mapped[Decimal | None] = mapped_column(ScaledNumeric(6, 2))
     # Structured maintenance specs (migration 095) — oil / torque / fluids
     oil_viscosity: Mapped[str | None] = mapped_column(String(30))
