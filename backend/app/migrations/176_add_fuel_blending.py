@@ -76,7 +76,7 @@ def _create_components(conn: Connection, pk: str) -> None:
             """
         )
     )
-    logger.info("175: created %s", _COMPONENTS)
+    logger.info("176: created %s", _COMPONENTS)
 
 
 def _create_readings(conn: Connection, pk: str, ts: str) -> None:
@@ -99,7 +99,7 @@ def _create_readings(conn: Connection, pk: str, ts: str) -> None:
             """
         )
     )
-    logger.info("175: created %s", _READINGS)
+    logger.info("176: created %s", _READINGS)
 
 
 def upgrade(engine: Engine | None = None) -> None:
@@ -132,7 +132,7 @@ def upgrade(engine: Engine | None = None) -> None:
     with engine.begin() as conn:
         for table, column, ddl_type in missing_columns:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}"))
-            logger.info("175: added %s.%s", table, column)
+            logger.info("176: added %s.%s", table, column)
         if make_components:
             _create_components(conn, pk)
         if make_readings:
@@ -154,7 +154,7 @@ def upgrade(engine: Engine | None = None) -> None:
 
 
 def downgrade() -> None:  # pragma: no cover
-    raise NotImplementedError("Migration 175 is forward-only.")
+    raise NotImplementedError("Migration 176 is forward-only.")
 
 
 if __name__ == "__main__":

@@ -142,7 +142,7 @@ limiter = Limiter(key_func=get_remote_address)
 #   fuel on every new fill-up, so a plug-in's petrol could read electric. An
 #   older file's plug-in fill-ups are relabelled on import the way migration
 #   171 relabelled the stored ones; a newer file restores as written.
-# - CSV "10" / JSON "11": fuel blending (migration 175). A JSON fuel row
+# - CSV "10" / JSON "11": fuel blending (migration 176). A JSON fuel row
 #   nests its `components` (one per pump: position, liters, price_per_unit,
 #   gross cost, pump_label, ethanol_pct, ethanol_source) and carries
 #   `tank_level_before_pct` and `tank_ethanol_confirmed_pct` (the flex-fuel

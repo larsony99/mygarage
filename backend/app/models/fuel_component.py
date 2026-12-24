@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 class FuelRecordComponent(Base):
-    """One pump's fuel in a fill-up that mixed several (migration 175).
+    """One pump's fuel in a fill-up that mixed several (migration 176).
 
     The parent `fuel_records` row keeps the fill-up totals (litres, net cost,
     average price), computed from these by the fuel service, so every economy

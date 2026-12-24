@@ -79,11 +79,11 @@ class FuelRecord(Base):
     # like the two above; NULL on every pre-existing row.
     fuel_grade: Mapped[str | None] = mapped_column(String(10))
     is_full_tank: Mapped[bool] = mapped_column(Boolean, default=True)
-    # Fuel gauge before filling, 0-100 % (migration 175). Only a partial
+    # Fuel gauge before filling, 0-100 % (migration 176). Only a partial
     # fill-up needs it, to know how much fuel was already in the tank.
     tank_level_before_pct: Mapped[Decimal | None] = mapped_column(ScaledNumeric(5, 2))
     # The tank's ethanol %, 0-100, the flex-fuel sensor showed after this fill
-    # (migration 175). Overrides the computed tank % and seeds the next fill's.
+    # (migration 176). Overrides the computed tank % and seeds the next fill's.
     tank_ethanol_confirmed_pct: Mapped[Decimal | None] = mapped_column(ScaledNumeric(5, 2))
     missed_fillup: Mapped[bool] = mapped_column(Boolean, default=False)
     is_hauling: Mapped[bool] = mapped_column(
@@ -119,7 +119,7 @@ class FuelRecord(Base):
 
     # Relationships
     vehicle: Mapped[Vehicle] = relationship("Vehicle", back_populates="fuel_records")
-    # A blended fill-up's pumps (migration 175); empty for a single-fuel one.
+    # A blended fill-up's pumps (migration 176); empty for a single-fuel one.
     # selectin: async never lazy-loads, and every fuel response carries them.
     # passive_deletes: the FK's ON DELETE CASCADE removes them with the row.
     components: Mapped[list[FuelRecordComponent]] = relationship(
