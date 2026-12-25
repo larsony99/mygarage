@@ -15,7 +15,7 @@ from app.utils.datetime_utils import utc_now
 
 
 class StationEthanolReading(Base):
-    """The ethanol percent one pump at an address-book station gave (migration 176).
+    """The ethanol percent one pump at an address-book station gave (migration 178).
 
     Household-global like the address book itself. Deleting the station deletes
     its readings (ON DELETE CASCADE).
